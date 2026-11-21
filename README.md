@@ -56,7 +56,7 @@ The same lesson learned in two or more projects is promoted to a lesson for all 
 
 Only your own session can accept or forget a lesson on your word. A hook blocks factory roles from doing it, from editing lesson files, from force-pushing and from merging pull requests. Only eng-lead may push and open pull requests.
 
-Each implementer works in its own git worktree under `.claude/worktrees/`. At the start of each assignment, eng-lead runs `agent-factory worktrees clean`, which removes the worktrees of earlier work once it is merged. It skips any worktree that is locked or holds uncommitted files, never forces a removal and leaves branches alone.
+Each implementer works in its own git worktree under `.claude/worktrees/`. At the start of each assignment, eng-lead runs `agent-factory worktrees clean`, which removes earlier implementers' worktrees once their work is merged. It touches only worktrees Claude Code created for subagents, never ones you made with `claude --worktree` or `git worktree add`. It skips any worktree that is locked or holds uncommitted files, never forces a removal and leaves branches alone.
 
 ## Where data lives
 

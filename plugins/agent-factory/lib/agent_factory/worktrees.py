@@ -2,7 +2,8 @@
 
 Claude Code keeps a subagent's worktree while it holds commits, and its own sweep removes it
 only after cleanupPeriodDays (30 by default). This removes it as soon as nothing would be lost:
-the worktree is under <main checkout>/.claude/worktrees/, unlocked, clean, and its HEAD is
+the worktree is a subagent's (under <main checkout>/.claude/worktrees/, named agent-<hex>, with the
+CLAUDE_BASE marker Claude Code writes into a worktree it creates), unlocked, clean, and its HEAD is
 either on the default branch or the head of a merged pull request (a squash merge).
 It never forces, unlocks or deletes branches; git refuses what isn't safe and that is reported.
 """
@@ -15,6 +16,7 @@ from pathlib import Path
 from .projects import remote_url, repo_root
 from .util import AFError
 
+SUBAGENT_RE = re.compile(r"^agent-[0-9a-f]{8,}$")
 GITHUB_RE = re.compile(r"github\.com[/:]([A-Za-z0-9._-]+)/([A-Za-z0-9._-]+?)(?:\.git)?/?$")
 
 
@@ -80,7 +82,7 @@ def clean(cwd, dry_run=False):
     url = remote_url(root)
     notes = []
     if url:
-        rc, out = _git(root, "fetch", "origin", "--prune", "--quiet", timeout=120)
+        rc, out = _git(root, "fetch", "origin", "--quiet", timeout=120)
         if rc != 0:
             notes.append(f"git fetch failed, so remote branches may be stale: {out[:200]}")
     default = _default_ref(root, main_branch, bool(url))
@@ -97,7 +99,10 @@ def clean(cwd, dry_run=False):
             inside = path.resolve().is_relative_to(base)
         except (OSError, ValueError):
             inside = False
-        if not inside:
+        if not inside or not SUBAGENT_RE.match(path.name):
+            continue
+        rc, gitdir = _git(path, "rev-parse", "--absolute-git-dir")
+        if rc != 0 or not (Path(gitdir) / "CLAUDE_BASE").is_file():
             continue
         branch = (e.get("branch") or "").replace("refs/heads/", "") or None
         head = e.get("HEAD", "")
