@@ -58,6 +58,35 @@ Only your own session can accept or forget a lesson on your word. A hook blocks 
 
 Each implementer works in its own git worktree under `.claude/worktrees/`. At the start of each assignment, eng-lead runs `agent-factory worktrees clean`, which removes earlier implementers' worktrees once their work is merged. It touches only worktrees Claude Code created for subagents, never ones you made with `claude --worktree` or `git worktree add`. It skips any worktree that is locked or holds uncommitted files, never forces a removal and leaves branches alone.
 
+## Trackers and the review queue
+
+Each project names a tracker when you register it. Leads read and write work there:
+
+| Tracker | Ideas waiting for you | Specs ready to build |
+| --- | --- | --- |
+| `local` (default) | Items in the factory's review queue | Queue items of kind `draft` |
+| `linear` | Issues labelled `idea` in the team and project you chose | The same issue, relabelled `spec-ready` |
+| `github` | Open issues in this repository labelled `idea` | The same issue, relabelled `spec-ready` |
+
+The flow is the same on each:
+
+1. product-lead files ideas.
+2. You accept one (add the `accepted` label, or in Linear move it out of Triage) or decline it (close it with your reason in a comment). On `local`, tell the chief.
+3. product-lead writes the spec and marks it `spec-ready`.
+4. eng-lead builds it, links the pull request, and on Linear moves the issue to In Review.
+
+Your reasons for accepting or declining are recorded as signals, so the brain learns what you want built.
+
+Linear needs the Linear tools in your session (for example its MCP server); `github` needs `gh`. Change a project's tracker with `agent-factory project set tracker.kind=<local|linear|github>`.
+
+Whatever needs your attention outside the tracker goes to the review queue: drafts from marketing and design, release check results, incidents and notes. Ask the chief "what is waiting for me?", or use the command:
+
+```sh
+agent-factory queue list          # open items for this project
+agent-factory queue show <id>
+agent-factory queue done <id>     # you have dealt with it
+```
+
 ## Where data lives
 
 Nothing is written into your repositories. Lessons, signals, project entries and the review queue live in one data folder:
@@ -74,6 +103,39 @@ Everything is plain files: Markdown lessons and JSON Lines signals. `agent-facto
 
 The factory sends nothing anywhere itself. Roles use the same tools and services your session does, such as `gh` for pull requests.
 
+## What gets recorded
+
+In a registered project, and only there, the hooks save these signals to the data folder:
+
+- every prompt you type in the main session, word for word (text you paste is kept but never read as a rule you stated);
+- the final report of each factory role;
+- tool calls auto mode denied;
+- merges, closes and your review comments on pull requests the factory opened, when `prs sync` runs.
+
+Each signal is capped at 4,000 characters. Harness messages such as background task notices are skipped. Nothing leaves your machine. Sessions in folders you haven't registered record nothing.
+
+To stop recording in a project, delete its `project.json` (`agent-factory paths` prints the project folder). Its lessons stay until you delete the folder too.
+
+## The `agent-factory` command
+
+The plugin puts `agent-factory` on the Bash tool's PATH, so roles and your session can run it. To run it in your own terminal, add the plugin's `bin` folder to your PATH, or call it by its full path; inside a session, `echo $AGENT_FACTORY_BIN` prints that folder. Run it inside a project's repository; `--help` on any command shows its options.
+
+| Command | Does |
+| --- | --- |
+| `doctor` | Checks python, git, gh and the data folder |
+| `paths` | Prints the data folder, this project's key and whether it is registered |
+| `project init\|show\|list\|set` | Registers this project, shows it, lists all projects, changes a field |
+| `status` | One line of what is new since you last looked |
+| `lesson list\|show` | This project's lessons and your lessons for all projects |
+| `lesson add\|set\|accept\|forget\|promote` | Changes lessons. `accept`, `forget` and making a lesson active need your own session |
+| `context --role <role>` | The lesson text a role receives when it starts |
+| `queue list\|show\|add\|done` | The review queue |
+| `prs track\|list\|sync` | Pull requests the factory opened, and their outcome |
+| `events pending` | Signals the brain hasn't read yet |
+| `worktrees clean` | Removes finished implementer worktrees |
+| `export --out <dir>` | Copies the data folder |
+| `import-legacy <dir>` | Imports lessons and projects from an older, file-based factory; `--dry-run` shows what it would do |
+
 ## Requirements
 
 - Claude Code
@@ -86,6 +148,25 @@ The factory sends nothing anywhere itself. Roles use the same tools and services
 - Cloud sessions (Claude Code on the web, routines) don't load plugins, so the factory runs only on your machine.
 - Roles run with your session's permissions and sandbox. The factory's guard hook adds a few blocks but grants nothing; approve or deny tool use as you normally would.
 - The factory stops at a pull request or a draft. It never merges, publishes or deploys.
+
+## Update and uninstall
+
+```sh
+claude plugin marketplace update agent-factory
+claude plugin update agent-factory@agent-factory
+```
+
+Restart Claude Code after updating. Updates never touch the data folder.
+
+`claude plugin uninstall agent-factory@agent-factory` removes the plugin and leaves the data folder. To erase what the factory learned, delete the folder that `agent-factory paths` prints (`~/.agent-factory` unless you changed it).
+
+## Troubleshooting
+
+- **Roles don't get my lessons.** Run `agent-factory paths` in the repository: `registered` must be `True`. Then run `agent-factory context --role eng-lead` to see the text that role receives. Lessons with status `proposed` or `retired` are not applied.
+- **A rule I stated didn't become a lesson.** At session start, the factory starts the brain in the background when 15 or more signals are waiting or it hasn't run for a day. Run `/agent-factory:learn` to process them now, or use `/agent-factory:remember` to add the rule at once.
+- **`agent-factory: command not found`.** Use `"$AGENT_FACTORY_BIN/agent-factory"`, or restart the session so the plugin's `bin` folder is on the PATH.
+- **Pull request outcomes aren't recorded.** `prs sync` needs `gh` signed in (`gh auth status`).
+- **Something else.** `agent-factory doctor` checks the machine; `/agent-factory:setup` shows the project as registered.
 
 ## License
 
