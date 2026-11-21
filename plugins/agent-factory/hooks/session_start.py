@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """SessionStart (startup|resume|clear).
 
-Resolves the data dir, writes the pointer file so the CLI finds it outside hooks,
-exports AGENT_FACTORY_DATA and AGENT_FACTORY_BIN through CLAUDE_ENV_FILE, and,
-when the cwd's project is registered, adds the status line and a brain nudge.
+Resolves the data dir, makes the pointer file record the data_dir option so the CLI
+finds it outside hooks, exports AGENT_FACTORY_DATA and AGENT_FACTORY_BIN through
+CLAUDE_ENV_FILE, and, when the cwd's project is registered, adds the status line and
+a brain nudge.
 """
 import sys
 
@@ -17,33 +18,6 @@ from _common import PLUGIN_ROOT, emit_context, read_input, registered_project, r
 
 NUDGE_PENDING = 15
 NUDGE_AGE_HOURS = 24
-
-
-def pointer_path():
-    base = os.environ.get("XDG_CONFIG_HOME") or os.path.join(os.path.expanduser("~"), ".config")
-    return os.path.join(base, "agent-factory", "data_dir")
-
-
-def write_pointer(data_dir):
-    try:
-        from agent_factory.paths import write_pointer as lib_write_pointer
-    except Exception:
-        lib_write_pointer = None
-    if lib_write_pointer:
-        lib_write_pointer(data_dir)
-        return
-    path = pointer_path()
-    try:
-        with open(path, encoding="utf-8") as handle:
-            if handle.read().strip() == data_dir:
-                return
-    except OSError:
-        pass
-    os.makedirs(os.path.dirname(path), exist_ok=True)
-    tmp = path + ".tmp"
-    with open(tmp, "w", encoding="utf-8") as handle:
-        handle.write(data_dir + "\n")
-    os.replace(tmp, path)
 
 
 def export_env(data_dir):
@@ -89,13 +63,17 @@ def main():
     data = read_input()
     from agent_factory import api
 
-    data_dir = str(api.data_dir())
+    # Sync the pointer first: a stale one would otherwise decide the folder exported below.
     # Each step on its own: a failed pointer write must not stop the export.
-    for step in (write_pointer, export_env):
-        try:
-            step(data_dir)
-        except Exception:
-            pass
+    try:
+        api.sync_pointer()
+    except Exception:
+        pass
+    data_dir = str(api.data_dir())
+    try:
+        export_env(data_dir)
+    except Exception:
+        pass
 
     key = registered_project(api, data.get("cwd") or os.getcwd())
     if not key:

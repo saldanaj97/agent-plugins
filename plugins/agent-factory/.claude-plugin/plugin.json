@@ -18,7 +18,7 @@
     "data_dir": {
       "type": "directory",
       "title": "Data folder",
-      "description": "Where the factory keeps lessons, signals and project entries. Leave empty to use the plugin's own data folder.",
+      "description": "Where the factory keeps lessons, signals and project entries. Leave empty to use ~/.agent-factory. Uninstalling the plugin never deletes it.",
       "required": false
     }
   }

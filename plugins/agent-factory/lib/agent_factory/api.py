@@ -8,11 +8,11 @@ from . import events as _events
 from . import lessons as _lessons
 from . import projects as _projects
 from . import status as _status
-from .paths import data_dir, ensure_layout, write_pointer  # noqa: F401  (re-exported)
+from .paths import data_dir, ensure_layout, sync_pointer  # noqa: F401  (re-exported)
 
 __all__ = [
     "data_dir", "project_key", "project_registered", "add_event", "context_text",
-    "status_line", "pending_count", "last_brain_run", "ensure_layout", "write_pointer",
+    "status_line", "pending_count", "last_brain_run", "ensure_layout", "sync_pointer",
 ]
 
 

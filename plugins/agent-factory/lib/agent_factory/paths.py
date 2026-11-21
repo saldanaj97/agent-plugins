@@ -1,4 +1,8 @@
-"""Where the data lives. data_dir() is the single resolver."""
+"""Where the data lives. data_dir() is the single resolver.
+
+The data folder is one the factory owns, never Claude Code's per-plugin data folder
+(CLAUDE_PLUGIN_DATA): Claude Code deletes that folder on uninstall, and it differs between
+a --plugin-dir load and a marketplace install, so learned lessons would be lost or split."""
 from __future__ import annotations
 
 import os
@@ -21,12 +25,25 @@ def pointer_file() -> Path:
     return Path(base) / "agent-factory" / "data_dir"
 
 
+def default_dir() -> Path:
+    return Path(os.path.expanduser("~")) / ".agent-factory"
+
+
+def option_dir():
+    """The plugin's data_dir option. Claude Code exports it to hooks only, not to Bash."""
+    value = os.environ.get("CLAUDE_PLUGIN_OPTION_DATA_DIR", "")
+    return _clean(value) if value.strip() else None
+
+
 def data_dir() -> Path:
-    """AGENT_FACTORY_DATA, CLAUDE_PLUGIN_OPTION_DATA_DIR, CLAUDE_PLUGIN_DATA, the pointer file, ~/.agent-factory."""
-    for name in ("AGENT_FACTORY_DATA", "CLAUDE_PLUGIN_OPTION_DATA_DIR", "CLAUDE_PLUGIN_DATA"):
-        value = os.environ.get(name, "")
-        if value.strip():
-            return _clean(value)
+    """AGENT_FACTORY_DATA, the data_dir option, the pointer file (the option, recorded for
+    processes that can't see it), else ~/.agent-factory."""
+    value = os.environ.get("AGENT_FACTORY_DATA", "")
+    if value.strip():
+        return _clean(value)
+    opt = option_dir()
+    if opt is not None:
+        return opt
     try:
         with open(pointer_file(), encoding="utf-8") as f:
             for line in f:
@@ -34,19 +51,27 @@ def data_dir() -> Path:
                     return _clean(line)
     except OSError:
         pass
-    return Path(os.path.expanduser("~")) / ".agent-factory"
+    return default_dir()
 
 
-def write_pointer(d=None) -> Path:
-    """Record the data dir in the pointer file (the SessionStart hook calls this)."""
-    d = Path(d) if d is not None else data_dir()
+def sync_pointer() -> Path:
+    """Make the pointer file record the data_dir option, so the CLI outside hooks finds it.
+
+    The SessionStart hook calls this. Without the option the pointer is removed. It never
+    records AGENT_FACTORY_DATA, so a session run with a temporary folder doesn't redirect
+    later sessions or the terminal."""
     p = pointer_file()
+    opt = option_dir()
     try:
-        if p.read_text(encoding="utf-8").strip() == str(d):
-            return p
+        current = p.read_text(encoding="utf-8").strip()
     except OSError:
-        pass
-    atomic_write(p, str(d) + "\n")
+        current = None
+    if opt is None:
+        if current is not None:
+            p.unlink()
+        return p
+    if current != str(opt):
+        atomic_write(p, str(opt) + "\n")
     return p
 
 

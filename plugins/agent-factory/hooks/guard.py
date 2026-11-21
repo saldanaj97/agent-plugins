@@ -48,7 +48,7 @@ def data_dir():
     except Exception:
         pass
     # Same order as the contract, for when the library can't load.
-    for var in ("AGENT_FACTORY_DATA", "CLAUDE_PLUGIN_OPTION_DATA_DIR", "CLAUDE_PLUGIN_DATA"):
+    for var in ("AGENT_FACTORY_DATA", "CLAUDE_PLUGIN_OPTION_DATA_DIR"):
         if os.environ.get(var, "").strip():
             return os.path.expanduser(os.environ[var].strip())
     base = os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config")

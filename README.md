@@ -64,17 +64,11 @@ Nothing is written into your repositories. Lessons, signals, project entries and
 
 1. `AGENT_FACTORY_DATA`, if set;
 2. the plugin's `data_dir` option (`/config`), if set;
-3. otherwise the plugin's own data folder, `~/.claude/plugins/data/agent-factory-agent-factory/`.
+3. otherwise `~/.agent-factory`.
+
+The folder belongs to the factory, not to Claude Code, so uninstalling or reinstalling the plugin never deletes what it learned, and a `--plugin-dir` load and a marketplace install share it. To remove everything, delete the folder yourself.
 
 Everything is plain files: Markdown lessons and JSON Lines signals. `agent-factory export --out <dir>` copies the whole folder.
-
-Uninstalling the plugin deletes its own data folder unless you pass `--keep-data`:
-
-```sh
-claude plugin uninstall agent-factory@agent-factory --keep-data
-```
-
-A folder set with `AGENT_FACTORY_DATA` or `data_dir` is never deleted by uninstall.
 
 The factory sends nothing anywhere itself. Roles use the same tools and services your session does, such as `gh` for pull requests.
 
