@@ -114,7 +114,7 @@ In a registered project, and only there, the hooks save these signals to the dat
 
 Each signal is capped at 4,000 characters. Harness messages such as background task notices are skipped. Nothing leaves your machine. Sessions in folders you haven't registered record nothing.
 
-To stop recording in a project, delete its `project.json` (`agent-factory paths` prints the project folder). Its lessons stay until you delete the folder too.
+To stop recording in a project, run `agent-factory project remove` in it. Its lessons, queue and signals stay, and `project init` brings them back; `project remove --purge` deletes them too. Only your own session can remove a project; the guard blocks factory roles.
 
 ## The `agent-factory` command
 
@@ -124,7 +124,7 @@ The plugin puts `agent-factory` on the Bash tool's PATH, so roles and your sessi
 | --- | --- |
 | `doctor` | Checks python, git, gh and the data folder |
 | `paths` | Prints the data folder, this project's key and whether it is registered |
-| `project init\|show\|list\|set` | Registers this project, shows it, lists all projects, changes a field |
+| `project init\|show\|list\|set\|remove` | Registers this project, shows it, lists all projects, changes a field, unregisters it (`--purge` also deletes its data) |
 | `status` | One line of what is new since you last looked |
 | `lesson list\|show` | This project's lessons and your lessons for all projects |
 | `lesson add\|set\|accept\|forget\|promote` | Changes lessons. `accept`, `forget` and making a lesson active need your own session |

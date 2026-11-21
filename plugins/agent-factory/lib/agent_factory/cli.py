@@ -185,6 +185,19 @@ def cmd_project(a):
         projects.set_field(key, field.strip(), value)
         _out(f"{key}: {field.strip()} set")
         return 0
+    if a.pcmd == "remove":
+        key = _project_arg(a.project) or None
+        if not key:
+            raise AFError("not inside a git repository, so there is no project here (pass --project)")
+        removed = projects.remove_project(key, purge=a.purge)
+        if a.purge:
+            _out(f"removed project {key} with its lessons, queue and signals")
+        else:
+            _out(f"unregistered project {key}; its lessons, queue and signals are kept "
+                 f"({PROG} project init brings it back, --purge deletes them)")
+        for p in removed:
+            _out(f"  deleted {p}")
+        return 0
     return 2
 
 
@@ -448,7 +461,7 @@ def build_parser():
     sub.add_parser("doctor", help="check python, git, gh and the data dir")
 
     pp = sub.add_parser("project", help="register and describe the cwd's project")
-    ps = pp.add_subparsers(dest="pcmd", metavar="<init|show|list|set>")
+    ps = pp.add_subparsers(dest="pcmd", metavar="<init|show|list|set|remove>")
     ps.required = True
     x = ps.add_parser("init", help="register the cwd's project (updates it when registered)")
     x.add_argument("--name")
@@ -462,6 +475,9 @@ def build_parser():
     x.add_argument("--json", action="store_true")
     x = ps.add_parser("set", help="project set <field>=<value>; fields: " + ", ".join(projects.FIELDS))
     x.add_argument("assignment", metavar="<field>=<value>")
+    x = ps.add_parser("remove", help="unregister the cwd's project; --purge also deletes its lessons, queue and signals")
+    x.add_argument("--project", help="a project key instead of the cwd's project")
+    x.add_argument("--purge", action="store_true")
 
     lp = sub.add_parser("lesson", help="add, list and change lessons")
     ls = lp.add_subparsers(dest="lcmd", metavar="<add|list|show|set|confirm|contradict|accept|forget|promote>")

@@ -166,6 +166,36 @@ def init_project(root, name=None, about=None, tracker=None, key=None) -> dict:
     return data
 
 
+def remove_project(key: str, purge: bool = False) -> list:
+    """Unregister a project: its hooks stop recording and roles stop getting its lessons.
+
+    Without purge only project.json goes, so lessons, the queue and signals stay and a
+    later init picks them up again. With purge the project's folder and its signals go too.
+    Returns the paths removed."""
+    import shutil
+
+    paths.check_key(key)
+    if key == paths.USER_BUCKET:
+        raise AFError("the user bucket is not a project")
+    pd = paths.project_dir(key)
+    ev = paths.events_dir() / key
+    if not registered(key) and not (purge and (pd.exists() or ev.exists())):
+        raise AFError(f"project {key} is not registered")
+    removed = []
+    with locked(paths.lock_file()):
+        if purge:
+            for p in (pd, ev):
+                if p.is_dir():
+                    shutil.rmtree(p)
+                    removed.append(str(p))
+        else:
+            f = project_file(key)
+            if f.is_file():
+                f.unlink()
+                removed.append(str(f))
+    return removed
+
+
 def _repo_name(url: str) -> str:
     u = url.strip().rstrip("/")
     if u.endswith(".git"):

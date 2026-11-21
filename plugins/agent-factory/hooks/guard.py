@@ -8,7 +8,7 @@ failure lets the call through: the guard must not break a session.
 Every factory role:
 - may not merge a pull request (gh pr merge, gh api merge calls),
 - may not force-push,
-- may not run the CLI with --by-user, lesson accept or lesson forget,
+- may not run the CLI with --by-user, lesson accept, lesson forget or project remove,
 - may not edit, write, remove or move lesson files (the brain changes them through the CLI),
 - must end any GitHub comment, review or reply it posts with the marker line.
 Only eng-lead may git push or open a pull request.
@@ -244,6 +244,8 @@ def check_bash(role, command, cwd, lessons):
             block("--by-user is only for the main session acting on the user's own words.")
         if re.search(r"\blesson\s+(accept|forget)\b", command):
             block("lesson accept and lesson forget are the user's decisions; ask the main session.")
+        if re.search(r"\bproject\s+remove\b", command):
+            block("removing a project is the user's decision; ask the main session.")
     if bash_touches_lessons(command, cwd, lessons):
         block(lesson_reason(role))
     if is_merge(command):
