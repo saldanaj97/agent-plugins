@@ -37,7 +37,7 @@ Each worker ends with a receipt: what it completed, what it changed, how it veri
 
 ## How it learns
 
-Hooks record signals as you work: your prompts, rules you state ("always...", "never...", "from now on..."), each role's final report, permission denials, and the outcome of tracked pull requests. The brain agent reads them and writes lessons: one-line rules with a reason. When a role starts, the lessons that apply to it and to the current project are added to its context.
+Hooks record signals as you work: your prompts, rules you state ("always...", "never...", "from now on..."), each role's final report, tool calls auto mode denied, and the outcome of tracked pull requests. The brain agent reads them and writes lessons: one-line rules with a reason. When a role starts, the lessons that apply to it and to the current project are added to its context.
 
 Lessons have a trust level:
 
@@ -65,6 +65,8 @@ Nothing is written into your repositories. Lessons, signals, project entries and
 1. `AGENT_FACTORY_DATA`, if set;
 2. the plugin's `data_dir` option (`/config`), if set;
 3. otherwise `~/.agent-factory`.
+
+The `data_dir` option reaches only the plugin's hooks, so each session start records it in `~/.config/agent-factory/data_dir` for the `agent-factory` command in your terminal, and removes that file when the option is empty.
 
 The folder belongs to the factory, not to Claude Code, so uninstalling or reinstalling the plugin never deletes what it learned, and a `--plugin-dir` load and a marketplace install share it. To remove everything, delete the folder yourself.
 

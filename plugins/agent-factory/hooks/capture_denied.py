@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
-"""PermissionDenied: record a denied tool call as a signal, in registered projects only."""
+"""PermissionDenied: record a tool call auto mode denied as a signal, in registered projects only.
+
+It fires only for auto mode's denials, not when the user refuses a permission prompt."""
 import sys
 
 sys.dont_write_bytecode = True  # keep the plugin folder free of __pycache__

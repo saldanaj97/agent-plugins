@@ -224,12 +224,17 @@ def set_lesson(lesson_id, status=None, rule=None, why=None, roles=None, by_user=
         if status is not None:
             if status not in STATUSES:
                 raise AFError(f"status must be one of {', '.join(STATUSES)}")
-            if status == "active" and l["status"] != "active" and not by_user:
-                what = "a safety lesson" if l["safety"] else "a lesson"
-                raise AFError(f"only the user can make {what} active (use --by-user on the user's explicit word)")
-            if status == "retired" and l["status"] == "active" and not by_user:
-                raise AFError("retiring an active lesson needs --by-user; use lesson contradict to send it to the user")
+            if status != l["status"] and not by_user:
+                if status == "active":
+                    what = "a safety lesson" if l["safety"] else "a lesson"
+                    raise AFError(f"only the user can make {what} active (use --by-user on the user's explicit word)")
+                if status == "retired" and l["status"] == "active":
+                    raise AFError("retiring an active lesson needs --by-user; use lesson contradict to send it to the user")
+                if status != "retired":
+                    raise AFError(f"only the user can move a lesson to {status}; without --by-user the only change is retiring it")
             l["status"] = status
+        if (rule is not None or roles is not None) and not by_user and (l["status"] != "trial" or l["safety"]):
+            raise AFError("only the user can change the wording or roles of a lesson that isn't a plain trial lesson (use --by-user on the user's explicit word)")
         if rule is not None:
             r = _one_line(rule)
             if not r:

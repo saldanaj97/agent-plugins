@@ -119,6 +119,7 @@ COPY_VERBS = {"cp", "rsync", "install", "ditto"}
 
 
 def bash_touches_lessons(command, cwd, lessons):
+    command = command.replace(">|", ">")  # clobber redirect; SEP would split it at the pipe
     cur = cwd
     for seg in segments(command):
         words = tokens(seg)
@@ -153,8 +154,13 @@ def git_push_segments(command):
 
 
 def is_force_push(rest):
+    """Also true for a push that deletes remote branches: --delete, -d, --prune, or a :ref refspec."""
     for word in tokens(rest):
-        if word in ("--force", "--force-if-includes", "--mirror") or word.startswith("--force-with-lease"):
+        if word in ("--force", "--force-if-includes", "--mirror", "--delete", "--prune") or word.startswith("--force-with-lease"):
+            return True
+        if word.startswith(":") and len(word) > 1:
+            return True
+        if re.fullmatch(r"-[a-zA-Z]*d[a-zA-Z]*", word):
             return True
         if re.fullmatch(r"-[a-zA-Z]*f[a-zA-Z]*", word):
             return True
@@ -244,7 +250,7 @@ def check_bash(role, command, cwd, lessons):
         block("factory roles never merge pull requests; the user merges.")
     pushes = git_push_segments(command)
     if any(is_force_push(rest) for rest in pushes):
-        block("force-pushing is not allowed for factory roles.")
+        block("force-pushing and deleting remote branches are not allowed for factory roles.")
     if role not in PUSH_ROLES:
         if pushes:
             block("only eng-lead pushes; report your commits in your receipt instead.")

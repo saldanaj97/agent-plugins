@@ -53,6 +53,10 @@ def _default_ref(root, main_branch, has_remote):
         for name in ("origin/main", "origin/master"):
             if _git(root, "rev-parse", "--verify", "--quiet", name)[0] == 0:
                 return name
+    rc, configured = _git(root, "config", "--get", "init.defaultBranch")
+    for name in ([configured] if rc == 0 and configured else []) + ["main", "master"]:
+        if _git(root, "rev-parse", "--verify", "--quiet", "refs/heads/" + name)[0] == 0:
+            return name
     return main_branch
 
 
