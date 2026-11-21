@@ -6,6 +6,10 @@ PostToolUse (SubagentHandback): in auto mode a subagent delivers its report thro
 SubagentHandback tool instead, as tool_input.message, and last_assistant_message at
 SubagentStop is only its closing text. The handback is recorded and leaves a marker so
 the SubagentStop that follows doesn't record that closing text as a second report.
+
+Each role puts a "Denied: <tool>: <what>" line in its report for every tool call the
+permission system denied it. Those lines are also recorded as one tool_denied signal, since
+no hook reports a "No" at a permission prompt.
 """
 import sys
 
@@ -16,6 +20,12 @@ import re
 from _common import factory_role, read_input, registered_project, run
 
 ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,128}$")
+DENIED_RE = re.compile(r"^[\s>*_-]*Denied\**\s*:\**\s*(.+?)\s*$", re.IGNORECASE | re.MULTILINE)
+NONE_RE = re.compile(r"^(none|nothing|no)\b", re.IGNORECASE)
+
+
+def denied_lines(report):
+    return [m.group(1) for m in DENIED_RE.finditer(report) if not NONE_RE.match(m.group(1))]
 
 
 def marker(api, agent_id):
@@ -64,6 +74,17 @@ def main():
         agent_type=data.get("agent_type"),
         meta=meta,
     )
+    denied = denied_lines(report)
+    if denied:
+        api.add_event(
+            "tool_denied",
+            "\n".join(denied),
+            project=key,
+            session_id=data.get("session_id"),
+            agent_type=data.get("agent_type"),
+            meta={"role": role, "count": len(denied), "permission_mode": data.get("permission_mode") or "",
+                  "agent_id": data.get("agent_id") or ""},
+        )
     if handback:
         mark = marker(api, data.get("agent_id"))
         if mark is not None:

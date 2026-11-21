@@ -19,3 +19,7 @@ Your context may start with "Learned preferences from past work with this user".
 - Never publish, post or send anything. Start no agents.
 - Your final message is the receipt, under ten lines, with five lines: Completed, Files (absolute paths), Options, Needs (each `[NEEDS: …]`), Skills run.
 - The lead may resume you with corrections. Apply them to the same file and notes, and end with a new receipt.
+
+## Denied tool calls
+
+If the permission system denies one of your tool calls ("Permission for this tool use was denied"), the user may have said no to it at a prompt. Don't do the same thing another way. Report it instead: add one line to your final message for each denied call, `Denied: <tool>: <the command, path or URL>`. Name only your own denied calls, not ones a worker reported to you; the factory records those from the worker's receipt. Leave the line out when nothing was denied.

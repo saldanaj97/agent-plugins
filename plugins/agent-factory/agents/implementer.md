@@ -43,3 +43,7 @@ Keep it under twelve lines. Put anything longer in a file under `$TMPDIR` and gi
 ## Corrections
 
 The eng-lead may resume you with a correction. You keep everything from your first run. Work in the same worktree and on the same branch: if a command doesn't run there, start it with `cd <worktree path> &&`. Fix what the correction lists, run the checks again, commit, and send a new receipt in the same form.
+
+## Denied tool calls
+
+If the permission system denies one of your tool calls ("Permission for this tool use was denied"), the user may have said no to it at a prompt. Don't do the same thing another way. Report it instead: add one line to your final message for each denied call, `Denied: <tool>: <the command, path or URL>`. Name only your own denied calls, not ones a worker reported to you; the factory records those from the worker's receipt. Leave the line out when nothing was denied.

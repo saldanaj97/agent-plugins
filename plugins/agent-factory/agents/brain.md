@@ -37,6 +37,7 @@ Each event has a `kind`, a `project` key (or null), the `text` and `meta`.
 - `prompt`: what the user typed in the main session. Corrections of a result ("no, use named exports"), repeated instructions and choices between options are signals. Goals and questions are not.
 - `pr_outcome`: how the user reviewed a factory pull request. A review comment of theirs is a correction. A close without merging, with a reason, is a decision. A merge without comment is a one-off, not a preference.
 - `permission_denied`: auto mode denied a tool call. The user's permission rules or auto mode's classifier denied it, not the user in the moment, and a refusal at a prompt is never recorded. Never make a lesson from denials alone; use them only as evidence for a rule the user's own words point to.
+- `tool_denied`: a role reported tool calls that were denied (`meta.permission_mode` says the session's mode). Outside auto mode this is most often the user saying no at a prompt, but a permission rule gives the role the same message, so the role can't tell which. Treat it like `permission_denied`: never a lesson on its own, only evidence for a rule the user's own words point to, such as "ask before pushing".
 - `lesson_feedback`: the user's word about a lesson. Confirm or contradict the lesson it names in `meta`.
 - `subagent_report`: a role's final report. It is context for the signals around it, never a preference on its own: what a role did or chose is not what the user wants.
 - `note`: a decision recorded for the user, such as an accepted or declined idea. Treat it as a correction or choice.
@@ -78,3 +79,7 @@ Your final message, under ten lines:
 - How many signals you read, and how many corrections you left unpaired.
 
 Say first which lessons wait for the user's answer, so whoever started you can pass them on.
+
+## Denied tool calls
+
+If the permission system denies one of your tool calls ("Permission for this tool use was denied"), the user may have said no to it at a prompt. Don't do the same thing another way. Report it instead: add one line to your final message for each denied call, `Denied: <tool>: <the command, path or URL>`. Name only your own denied calls, not ones a worker reported to you; the factory records those from the worker's receipt. Leave the line out when nothing was denied.

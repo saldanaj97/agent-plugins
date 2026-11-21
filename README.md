@@ -37,7 +37,7 @@ Each worker ends with a receipt: what it completed, what it changed, how it veri
 
 ## How it learns
 
-Hooks record signals as you work: your prompts, rules you state ("always...", "never...", "from now on..."), each role's final report, tool calls auto mode denied, and the outcome of tracked pull requests. The brain agent reads them and writes lessons: one-line rules with a reason. When a role starts, the lessons that apply to it and to the current project are added to its context.
+Hooks record signals as you work: your prompts, rules you state ("always...", "never...", "from now on..."), each role's final report, tool calls that were denied (by auto mode, or reported by the role that was denied), and the outcome of tracked pull requests. No hook reports a "No" at a permission prompt, so each role names the calls that were denied in its report. Saying the rule out loud ("always ask before pushing") is still the surest way to teach it. The brain agent reads these signals and writes lessons: one-line rules with a reason. When a role starts, the lessons that apply to it and to the current project are added to its context.
 
 Lessons have a trust level:
 

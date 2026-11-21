@@ -113,3 +113,7 @@ Your final message is your report to the chief:
 - Blocked: the exact blocker, if any.
 
 Keep it under ten lines. Put anything longer in the queue item.
+
+## Denied tool calls
+
+If the permission system denies one of your tool calls ("Permission for this tool use was denied"), the user may have said no to it at a prompt. Don't do the same thing another way. Report it instead: add one line to your final message for each denied call, `Denied: <tool>: <the command, path or URL>`. Name only your own denied calls, not ones a worker reported to you; the factory records those from the worker's receipt. Leave the line out when nothing was denied.

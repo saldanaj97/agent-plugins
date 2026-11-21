@@ -90,3 +90,7 @@ Your final message is your report to the chief. Keep it under ten lines:
 - Review: the findings you left open, or "none".
 - Skills run: each skill you and your sub-agents ran, and the ones that weren't available.
 - Blocked: the exact blocker, if any.
+
+## Denied tool calls
+
+If the permission system denies one of your tool calls ("Permission for this tool use was denied"), the user may have said no to it at a prompt. Don't do the same thing another way. Report it instead: add one line to your final message for each denied call, `Denied: <tool>: <the command, path or URL>`. Name only your own denied calls, not ones a worker reported to you; the factory records those from the worker's receipt. Leave the line out when nothing was denied.

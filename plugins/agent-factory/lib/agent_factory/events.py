@@ -14,7 +14,7 @@ from .util import AFError, locked, now_iso, read_json, write_json
 
 KINDS = (
     "prompt", "stated_rule_candidate", "subagent_report", "permission_denied",
-    "pr_outcome", "lesson_feedback", "note",
+    "tool_denied", "pr_outcome", "lesson_feedback", "note",
 )
 MAX_TEXT = 4000
 
