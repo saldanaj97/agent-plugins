@@ -1,0 +1,208 @@
+"""Project keys and the project registry (D/projects/<key>/project.json)."""
+from __future__ import annotations
+
+import hashlib
+import os
+import re
+import subprocess
+from pathlib import Path
+
+from . import paths
+from .util import AFError, locked, now_iso, read_json, write_json
+
+TRACKERS = ("local", "linear", "github")
+FIELDS = ("name", "about", "root", "remote", "tracker.kind", "tracker.linear_team", "tracker.linear_project")
+
+
+def _git(args, cwd):
+    try:
+        r = subprocess.run(
+            ["git", *args], cwd=str(cwd), capture_output=True, text=True,
+            stdin=subprocess.DEVNULL, timeout=10,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if r.returncode != 0:
+        return None
+    return r.stdout.strip()
+
+
+def repo_root(cwd):
+    """The main worktree root for cwd: the parent of the git common dir. None outside git."""
+    if not cwd or not os.path.isdir(str(cwd)):
+        return None
+    common = _git(["rev-parse", "--path-format=absolute", "--git-common-dir"], cwd)
+    if not common:
+        return None
+    return Path(common).parent
+
+
+def remote_url(root):
+    url = _git(["config", "--get", "remote.origin.url"], root)
+    return url or None
+
+
+def slugify(s: str) -> str:
+    s = re.sub(r"[^a-z0-9-]+", "-", s.lower())
+    return re.sub(r"-+", "-", s).strip("-")
+
+
+def remote_slug(url: str) -> str:
+    """owner-repo for a remote URL (https, ssh, scp-style or a path)."""
+    u = url.strip().rstrip("/")
+    if u.endswith(".git"):
+        u = u[:-4]
+    u = re.sub(r"^[a-z][a-z0-9+.-]*://", "", u)
+    u = u.replace(":", "/")
+    parts = [p for p in u.split("/") if p]
+    return slugify("-".join(parts[-2:]))
+
+
+def project_key_for_root(root):
+    """The project key for a repo root (any path inside the repo works). None outside git."""
+    r = repo_root(root)
+    if r is None:
+        return None
+    url = remote_url(r)
+    if url:
+        slug = remote_slug(url)
+        if slug:
+            return slug
+    base = slugify(r.name) or "repo"
+    return base + "-" + hashlib.sha1(str(r).encode("utf-8")).hexdigest()[:6]
+
+
+def project_key(cwd):
+    return project_key_for_root(cwd)
+
+
+def project_file(key: str) -> Path:
+    return paths.project_dir(key) / "project.json"
+
+
+def registered(key) -> bool:
+    if not key:
+        return False
+    try:
+        return project_file(key).is_file()
+    except AFError:
+        return False
+
+
+def load_project(key: str):
+    return read_json(project_file(key))
+
+
+def list_projects():
+    out = []
+    d = paths.projects_dir()
+    if not d.is_dir():
+        return out
+    for p in sorted(d.iterdir()):
+        data = read_json(p / "project.json")
+        if isinstance(data, dict):
+            out.append(data)
+    return out
+
+
+def _tracker(value, current=None):
+    t = dict(current or {"kind": "local", "linear_team": None, "linear_project": None})
+    for k in ("kind", "linear_team", "linear_project"):
+        t.setdefault(k, "local" if k == "kind" else None)
+    if value is None:
+        return t
+    if isinstance(value, str):
+        value = {"kind": value}
+    if not isinstance(value, dict):
+        raise AFError("tracker must be a kind or a dict")
+    for k, v in value.items():
+        if k not in ("kind", "linear_team", "linear_project"):
+            raise AFError(f"unknown tracker field: {k}")
+        if v is not None:
+            t[k] = v
+    if t["kind"] not in TRACKERS:
+        raise AFError(f"tracker kind must be one of {', '.join(TRACKERS)}")
+    return t
+
+
+def init_project(root, name=None, about=None, tracker=None, key=None) -> dict:
+    """Register the project at root. Idempotent: an existing project.json is updated."""
+    r = repo_root(root)
+    if key is None:
+        if r is None:
+            raise AFError(f"not a git repository: {root}")
+        key = project_key_for_root(r)
+    paths.check_key(key)
+    if r is None:
+        r = Path(os.path.abspath(str(root)))
+    paths.ensure_layout()
+    with locked(paths.lock_file()):
+        data = load_project(key)
+        if isinstance(data, dict):
+            if name is not None:
+                data["name"] = name
+            if about is not None:
+                data["about"] = about
+            data["tracker"] = _tracker(tracker, data.get("tracker"))
+            data["root"] = str(r)
+            url = remote_url(r)
+            if url:
+                data["remote"] = url
+        else:
+            url = remote_url(r)
+            data = {
+                "key": key,
+                "name": name or (_repo_name(url) if url else r.name),
+                "root": str(r),
+                "remote": url,
+                "about": about or "",
+                "created": now_iso(),
+                "tracker": _tracker(tracker),
+            }
+        pd = paths.project_dir(key)
+        (pd / "lessons").mkdir(parents=True, exist_ok=True)
+        (pd / "queue").mkdir(parents=True, exist_ok=True)
+        write_json(pd / "project.json", data)
+    return data
+
+
+def _repo_name(url: str) -> str:
+    u = url.strip().rstrip("/")
+    if u.endswith(".git"):
+        u = u[:-4]
+    return re.split(r"[/:]", u)[-1]
+
+
+def set_field(key: str, field: str, value) -> dict:
+    if field in ("linear_team", "linear_project", "kind"):
+        field = "tracker." + field
+    if field == "tracker":
+        field = "tracker.kind"
+    if field not in FIELDS:
+        raise AFError(f"unknown field {field!r}; one of: {', '.join(FIELDS)}")
+    if isinstance(value, str) and value.lower() in ("null", "none", ""):
+        value = None if field != "about" else ""
+    with locked(paths.lock_file()):
+        data = load_project(key)
+        if not isinstance(data, dict):
+            raise AFError(f"project {key} is not registered; run: agent-factory project init")
+        if field.startswith("tracker."):
+            sub = field.split(".", 1)[1]
+            t = _tracker(None, data.get("tracker"))
+            if sub == "kind":
+                if value not in TRACKERS:
+                    raise AFError(f"tracker kind must be one of {', '.join(TRACKERS)}")
+            t[sub] = value
+            data["tracker"] = t
+        else:
+            data[field] = value
+        write_json(project_file(key), data)
+    return data
+
+
+def project_for_repo_slug(slug: str):
+    """The registered project whose remote is owner-repo slug, if any."""
+    for p in list_projects():
+        if p.get("key") == slug or (p.get("remote") and remote_slug(p["remote"]) == slug):
+            return p.get("key")
+    return None

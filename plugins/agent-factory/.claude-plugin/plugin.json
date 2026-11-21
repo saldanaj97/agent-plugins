@@ -1,0 +1,25 @@
+{
+  "name": "agent-factory",
+  "version": "0.1.0",
+  "description": "A software factory in Claude Code: a chief, five leads and their workers take work to an open pull request or a finished draft, and learn your preferences as they go.",
+  "author": {
+    "name": "saldanaj97"
+  },
+  "license": "MIT",
+  "keywords": [
+    "agents",
+    "subagents",
+    "orchestration",
+    "software-factory",
+    "preferences",
+    "learning"
+  ],
+  "userConfig": {
+    "data_dir": {
+      "type": "directory",
+      "title": "Data folder",
+      "description": "Where the factory keeps lessons, signals and project entries. Leave empty to use the plugin's own data folder.",
+      "required": false
+    }
+  }
+}

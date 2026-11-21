@@ -1,0 +1,49 @@
+"""The functions the plugin's hooks use. Hooks catch every exception themselves."""
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Optional
+
+from . import events as _events
+from . import lessons as _lessons
+from . import projects as _projects
+from . import status as _status
+from .paths import data_dir, ensure_layout, write_pointer  # noqa: F401  (re-exported)
+
+__all__ = [
+    "data_dir", "project_key", "project_registered", "add_event", "context_text",
+    "status_line", "pending_count", "last_brain_run", "ensure_layout", "write_pointer",
+]
+
+
+def project_key(cwd: str) -> Optional[str]:
+    return _projects.project_key(cwd)
+
+
+def project_registered(key) -> bool:
+    return _projects.registered(key)
+
+
+def add_event(kind, text, project=None, session_id=None, agent_type=None, meta=None) -> str:
+    return _events.add_event(kind, text, project=project, session_id=session_id,
+                             agent_type=agent_type, meta=meta)
+
+
+def context_text(role: str, project: Optional[str]) -> str:
+    return _lessons.context_text(role, project)
+
+
+def status_line(project: Optional[str], mark_seen: bool = False) -> str:
+    """One line of what is new since the user last saw the status; empty when nothing is."""
+    return _status.status_line(project, mark=mark_seen)
+
+
+def pending_count(project: Optional[str]) -> int:
+    """Signals the brain hasn't processed: the project's when given, else every bucket's."""
+    if project:
+        return _events.count_pending([_events.bucket_name(project)])
+    return _events.count_pending(_events.buckets())
+
+
+def last_brain_run() -> Optional[str]:
+    return _events.last_brain_run()

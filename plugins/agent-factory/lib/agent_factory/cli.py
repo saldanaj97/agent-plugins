@@ -1,0 +1,602 @@
+"""agent-factory command line. Exit 0 ok, 1 error (message on stderr), 2 usage."""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import shutil
+import subprocess
+import sys
+import datetime
+from pathlib import Path
+
+from . import events, lessons, paths, projects, queue_items, status
+from .util import AFError
+
+PROG = "agent-factory"
+
+
+# ------------------------------------------------------------------ helpers
+
+def _out(s=""):
+    sys.stdout.write(s + ("\n" if s and not s.endswith("\n") else ""))
+
+
+def _json(data):
+    sys.stdout.write(json.dumps(data, indent=2, ensure_ascii=False) + "\n")
+
+
+def _cwd_key():
+    try:
+        return projects.project_key(os.getcwd())
+    except OSError:
+        return None
+
+
+def _project_arg(given, require_registered=False):
+    """--project K when given, else the cwd's project (None when there is none)."""
+    if given:
+        if given == paths.USER_BUCKET:
+            return given
+        paths.check_key(given)
+        if require_registered and not projects.registered(given):
+            raise AFError(f"project {given} is not registered")
+        return given
+    key = _cwd_key()
+    if require_registered:
+        if not key:
+            raise AFError("not inside a git repository, so there is no project here (pass --project)")
+        if not projects.registered(key):
+            raise AFError(f"project {key} is not registered; run: {PROG} project init")
+    return key
+
+
+def _registered_cwd():
+    key = _cwd_key()
+    return key if key and projects.registered(key) else None
+
+
+def _text_arg(value):
+    if value == "-":
+        return sys.stdin.read()
+    return value
+
+
+def _lesson_line(l):
+    where = l["scope"] if l["scope"] == "user" else f"project:{l.get('project')}"
+    roles = ",".join(l["roles"])
+    flags = " safety" if l.get("safety") else ""
+    return f"{l['id']}  {l['status']:<8} {where}  [{roles}]{flags}  {l['rule']}"
+
+
+def _public(l):
+    return {k: v for k, v in l.items()}
+
+
+# ------------------------------------------------------------------ commands
+
+def cmd_paths(a):
+    d = paths.data_dir()
+    key = _cwd_key()
+    info = {
+        "data_dir": str(d),
+        "project_key": key,
+        "project_dir": str(paths.project_dir(key)) if key else None,
+        "registered": projects.registered(key) if key else False,
+        "pointer_file": str(paths.pointer_file()),
+    }
+    if a.json:
+        _json(info)
+    else:
+        for k, v in info.items():
+            _out(f"{k}: {'' if v is None else v}")
+    return 0
+
+
+def _version(cmd):
+    try:
+        r = subprocess.run(cmd, capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=15)
+    except (OSError, subprocess.SubprocessError):
+        return None, None
+    return r.returncode, (r.stdout or r.stderr).strip()
+
+
+def cmd_doctor(a):
+    bad = False
+    v = sys.version_info
+    ok = v >= (3, 9)
+    bad |= not ok
+    _out(f"{'ok  ' if ok else 'FAIL'} python {v.major}.{v.minor}.{v.micro}{'' if ok else ' (needs 3.9 or later)'}")
+    rc, txt = _version(["git", "--version"])
+    if rc == 0:
+        _out(f"ok   git {txt.replace('git version', '').strip()}")
+    else:
+        bad = True
+        _out("FAIL git not found")
+    rc, txt = _version(["gh", "--version"])
+    if rc is None:
+        _out("warn gh not installed (needed only for prs track and prs sync)")
+    else:
+        ver = txt.splitlines()[0].replace("gh version", "").strip() if txt else ""
+        arc, _ = _version(["gh", "auth", "status"])
+        if arc == 0:
+            _out(f"ok   gh {ver} (signed in)")
+        else:
+            _out(f"warn gh {ver} not signed in (run gh auth login for prs sync)")
+    d = paths.data_dir()
+    try:
+        paths.ensure_layout(d)
+        probe = d / "state" / f".doctor-{os.getpid()}"
+        probe.write_text("ok", encoding="utf-8")
+        probe.unlink()
+        _out(f"ok   data dir {d} (writable)")
+    except OSError as e:
+        bad = True
+        _out(f"FAIL data dir {d} not writable: {e.strerror or e}")
+    key = _cwd_key()
+    if key and projects.registered(key):
+        _out(f"ok   project {key} registered")
+    elif key:
+        _out(f"info project {key} not registered (run {PROG} project init, or /agent-factory:setup)")
+    else:
+        _out("info not inside a git repository")
+    return 1 if bad else 0
+
+
+def cmd_project(a):
+    if a.pcmd == "init":
+        tracker = None
+        if a.tracker or a.linear_team or a.linear_project:
+            tracker = {}
+            if a.tracker:
+                tracker["kind"] = a.tracker
+            if a.linear_team:
+                tracker["linear_team"] = a.linear_team
+            if a.linear_project:
+                tracker["linear_project"] = a.linear_project
+        existed = False
+        key = _cwd_key()
+        if key:
+            existed = projects.registered(key)
+        data = projects.init_project(os.getcwd(), name=a.name, about=a.about, tracker=tracker)
+        _out(f"{'updated' if existed else 'registered'} project {data['key']}")
+        return 0
+    if a.pcmd == "show":
+        key = _project_arg(None, require_registered=True)
+        data = projects.load_project(key)
+        if a.json:
+            _json(data)
+        else:
+            _print_project(data)
+        return 0
+    if a.pcmd == "list":
+        ps = projects.list_projects()
+        if a.json:
+            _json(ps)
+        else:
+            for p in ps:
+                _out(f"{p.get('key')}  {p.get('root')}  {p.get('about') or ''}".rstrip())
+        return 0
+    if a.pcmd == "set":
+        key = _project_arg(None, require_registered=True)
+        if "=" not in a.assignment:
+            raise AFError("usage: project set <field>=<value>")
+        field, _, value = a.assignment.partition("=")
+        projects.set_field(key, field.strip(), value)
+        _out(f"{key}: {field.strip()} set")
+        return 0
+    return 2
+
+
+def _print_project(p):
+    t = p.get("tracker") or {}
+    for k in ("key", "name", "root", "remote", "about", "created"):
+        _out(f"{k}: {'' if p.get(k) is None else p.get(k)}")
+    _out(f"tracker: {t.get('kind')}"
+         + (f" (team {t.get('linear_team')})" if t.get("linear_team") else "")
+         + (f" (project {t.get('linear_project')})" if t.get("linear_project") else ""))
+
+
+def cmd_lesson(a):
+    c = a.lcmd
+    if c == "add":
+        scope = a.scope
+        project = None
+        if a.project:
+            project = paths.check_key(a.project)
+            scope = scope or "project"
+        if scope is None:
+            project = _registered_cwd()
+            scope = "project" if project else "user"
+        elif scope == "project" and not project:
+            project = _project_arg(None, require_registered=True)
+        roles = lessons.norm_roles(a.roles)
+        unknown = lessons.unknown_roles(roles)
+        if unknown:
+            sys.stderr.write(f"{PROG}: warning: unknown roles: {', '.join(unknown)}\n")
+        evidence = [e.strip() for e in (a.evidence or "").split(",") if e.strip()]
+        lid = lessons.add_lesson(
+            a.rule, why=a.why, scope=scope, project=project if scope == "project" else None,
+            roles=roles, source=a.source, status=a.status, safety=a.safety, evidence=evidence,
+        )
+        _out(lid)
+        return 0
+    if c == "list":
+        project = a.project or (None if a.all_projects else _cwd_key())
+        if project:
+            paths.check_key(project)
+        ls = lessons.list_lessons(scope=a.scope, status=a.status, role=a.role,
+                                  project=project, all_projects=a.all_projects)
+        if a.json:
+            _json([_public(l) for l in ls])
+        else:
+            for l in ls:
+                _out(_lesson_line(l))
+        return 0
+    if c == "show":
+        l = lessons.get_lesson(a.id)
+        if a.json:
+            _json(_public(l))
+        else:
+            sys.stdout.write(Path(l["path"]).read_text(encoding="utf-8"))
+        return 0
+    if c == "set":
+        if a.status is None and a.rule is None and a.why is None and a.roles is None:
+            raise AFError("nothing to set (give --status, --rule, --why or --roles)")
+        _, msg = lessons.set_lesson(a.id, status=a.status, rule=a.rule, why=a.why,
+                                    roles=a.roles, by_user=a.by_user)
+        _out(msg)
+        return 0
+    if c == "confirm":
+        _, msg = lessons.confirm(a.id, a.evidence)
+        _out(msg)
+        return 0
+    if c == "contradict":
+        _, msg = lessons.contradict(a.id, a.evidence)
+        _out(msg)
+        return 0
+    if c == "accept":
+        _, msg = lessons.accept(a.id)
+        _out(msg)
+        return 0
+    if c == "forget":
+        lessons.forget(a.id)
+        _out(f"{a.id}: retired")
+        return 0
+    if c == "promote":
+        l = lessons.promote(a.id)
+        _out(f"{l['id']}: now a user lesson ({l['status']})")
+        return 0
+    return 2
+
+
+def cmd_context(a):
+    project = a.project or _registered_cwd()
+    text = lessons.context_text(a.role, project)
+    if text:
+        _out(text)
+    return 0
+
+
+def cmd_event(a):
+    meta = None
+    if a.meta:
+        try:
+            meta = json.loads(a.meta)
+        except ValueError as e:
+            raise AFError(f"--meta is not JSON: {e}")
+    project = a.project if a.project else _registered_cwd()
+    if project == paths.USER_BUCKET:
+        project = None
+    eid = events.add_event(a.kind, _text_arg(a.text), project=project, session_id=a.session,
+                           agent_type=a.agent_type, meta=meta)
+    _out(eid)
+    return 0
+
+
+def _bucket_list(project, all_):
+    if all_:
+        return events.buckets()
+    if project:
+        return [events.bucket_name(project)]
+    key = _registered_cwd()
+    return [key] if key else events.buckets()
+
+
+def cmd_events(a):
+    if a.ecmd == "pending":
+        evs = events.pending(_bucket_list(a.project, a.all), limit=a.limit)
+        if a.json:
+            _json(evs)
+        else:
+            for e in evs:
+                text = " ".join(str(e.get("text") or "").split())
+                if len(text) > 300:
+                    text = text[:297] + "..."
+                who = f" {e['agent_type']}" if e.get("agent_type") else ""
+                proj = e.get("project") or paths.USER_BUCKET
+                _out(f"{e['id']}  {e.get('ts')}  {e.get('kind')}  {proj}{who}  {text}")
+        return 0
+    if a.ecmd == "mark-done":
+        project = a.project
+        if project and project != paths.USER_BUCKET:
+            paths.check_key(project)
+        bucket, moved, remaining = events.mark_done(a.upto, project)
+        if moved:
+            _out(f"{bucket}: done up to {a.upto}, {remaining} pending")
+        else:
+            _out(f"{bucket}: cursor is already past {a.upto}, {remaining} pending")
+        return 0
+    if a.ecmd == "count-pending":
+        _out(str(events.count_pending(_bucket_list(a.project, False))))
+        return 0
+    return 2
+
+
+def cmd_status(a):
+    info = status.status_info(_registered_cwd())
+    if a.json:
+        _json(info)
+    elif info["line"]:
+        _out(info["line"])
+    if a.mark_seen:
+        status.mark_seen()
+    return 0
+
+
+def cmd_queue(a):
+    project = _project_arg(a.project, require_registered=True)
+    if a.qcmd == "add":
+        qid = queue_items.add_item(project, a.title, kind=a.kind, body=_text_arg(a.body) if a.body else "")
+        _out(qid)
+        return 0
+    if a.qcmd == "list":
+        items = queue_items.list_items(project, include_done=a.all)
+        if a.json:
+            _json(items)
+        else:
+            for i in items:
+                _out(f"{i['id']}  {i.get('status'):<5} {i.get('kind'):<8} {i.get('title')}")
+        return 0
+    if a.qcmd == "show":
+        i = queue_items.show_item(project, a.id)
+        sys.stdout.write(Path(i["path"]).read_text(encoding="utf-8"))
+        return 0
+    if a.qcmd == "done":
+        queue_items.done_item(project, a.id)
+        _out(f"{a.id}: done")
+        return 0
+    return 2
+
+
+def cmd_prs(a):
+    from . import prs
+    if a.prcmd == "track":
+        _out(prs.track(a.url, project=_registered_cwd()))
+        return 0
+    if a.prcmd == "list":
+        t = prs.tracked()
+        if not t:
+            _out("No pull requests tracked.")
+        for k, v in sorted(t.items()):
+            _out(f"{v.get('url')}  {v.get('project') or ''}".rstrip())
+        return 0
+    if a.prcmd == "sync":
+        lines, failed = prs.sync()
+        for line in lines:
+            _out(line)
+        return 1 if failed else 0
+    return 2
+
+
+def cmd_worktrees(a):
+    from . import worktrees
+    rows, notes = worktrees.clean(os.getcwd(), dry_run=a.dry_run)
+    if a.json:
+        _json({"worktrees": rows, "notes": notes})
+        return 0
+    if not rows:
+        _out("No implementer worktrees under .claude/worktrees.")
+    for r in rows:
+        _out(f"{r['action']:<12} {r['path']}  ({r['branch'] or 'detached'}): {r['reason']}")
+    for n in notes:
+        _out(f"note: {n}")
+    return 0
+
+
+def cmd_export(a):
+    d = paths.data_dir()
+    if not d.is_dir():
+        raise AFError(f"no data at {d}")
+    if a.out:
+        out = Path(os.path.abspath(os.path.expanduser(a.out)))
+    else:
+        stamp = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
+        out = Path(os.getcwd()) / f"agent-factory-export-{stamp}"
+    try:
+        out.relative_to(d)
+        raise AFError("the export folder can't be inside the data dir")
+    except ValueError:
+        pass
+    if out.exists() and (not out.is_dir() or any(out.iterdir())):
+        raise AFError(f"{out} exists and is not empty")
+    shutil.copytree(str(d), str(out), dirs_exist_ok=True,
+                    ignore=shutil.ignore_patterns(".lock", "*.tmp"))
+    _out(str(out))
+    return 0
+
+
+def cmd_import_legacy(a, argv):
+    try:
+        from . import legacy
+    except ImportError as e:
+        raise AFError(f"import-legacy is not available in this install ({e})")
+    rc = legacy.main(argv)
+    return 0 if rc is None else int(rc)
+
+
+# ------------------------------------------------------------------ parser
+
+def build_parser():
+    p = argparse.ArgumentParser(prog=PROG, description="The agent-factory data store: lessons, signals, projects, queue.")
+    sub = p.add_subparsers(dest="cmd", metavar="<command>")
+    sub.required = True
+
+    sp = sub.add_parser("paths", help="data dir, project key, project dir")
+    sp.add_argument("--json", action="store_true")
+
+    sub.add_parser("doctor", help="check python, git, gh and the data dir")
+
+    pp = sub.add_parser("project", help="register and describe the cwd's project")
+    ps = pp.add_subparsers(dest="pcmd", metavar="<init|show|list|set>")
+    ps.required = True
+    x = ps.add_parser("init", help="register the cwd's project (updates it when registered)")
+    x.add_argument("--name")
+    x.add_argument("--about")
+    x.add_argument("--tracker", choices=projects.TRACKERS)
+    x.add_argument("--linear-team")
+    x.add_argument("--linear-project")
+    x = ps.add_parser("show")
+    x.add_argument("--json", action="store_true")
+    x = ps.add_parser("list")
+    x.add_argument("--json", action="store_true")
+    x = ps.add_parser("set", help="project set <field>=<value>; fields: " + ", ".join(projects.FIELDS))
+    x.add_argument("assignment", metavar="<field>=<value>")
+
+    lp = sub.add_parser("lesson", help="add, list and change lessons")
+    ls = lp.add_subparsers(dest="lcmd", metavar="<add|list|show|set|confirm|contradict|accept|forget|promote>")
+    ls.required = True
+    x = ls.add_parser("add", help="add a lesson; prints its id")
+    x.add_argument("--rule", required=True)
+    x.add_argument("--why")
+    x.add_argument("--scope", choices=lessons.SCOPES)
+    x.add_argument("--roles", default="all", help="all, or a comma list of roles")
+    x.add_argument("--source", choices=lessons.SOURCES, default="stated")
+    x.add_argument("--safety", action="store_true", help="the rule loosens a limit; it starts as proposed")
+    x.add_argument("--evidence", help="comma list of event ids")
+    x.add_argument("--status", choices=lessons.STATUSES)
+    x.add_argument("--project")
+    x = ls.add_parser("list")
+    x.add_argument("--scope", choices=lessons.SCOPES)
+    x.add_argument("--status", choices=lessons.STATUSES)
+    x.add_argument("--role")
+    g = x.add_mutually_exclusive_group()
+    g.add_argument("--project")
+    g.add_argument("--all-projects", action="store_true")
+    x.add_argument("--json", action="store_true")
+    x = ls.add_parser("show")
+    x.add_argument("id")
+    x.add_argument("--json", action="store_true")
+    x = ls.add_parser("set")
+    x.add_argument("id")
+    x.add_argument("--status", choices=lessons.STATUSES)
+    x.add_argument("--rule")
+    x.add_argument("--why")
+    x.add_argument("--roles")
+    x.add_argument("--by-user", action="store_true", help="only on the user's explicit words, from the main session")
+    for name in ("confirm", "contradict"):
+        x = ls.add_parser(name)
+        x.add_argument("id")
+        x.add_argument("--evidence")
+    for name in ("accept", "forget", "promote"):
+        x = ls.add_parser(name)
+        x.add_argument("id")
+
+    x = sub.add_parser("context", help="the learned-preferences text for a role")
+    x.add_argument("--role", required=True)
+    x.add_argument("--project")
+
+    x = sub.add_parser("event", help="record a signal")
+    es = x.add_subparsers(dest="evcmd", metavar="<add>")
+    es.required = True
+    x = es.add_parser("add")
+    x.add_argument("--kind", required=True, choices=events.KINDS)
+    x.add_argument("--text", required=True, help="the text, or - to read stdin")
+    x.add_argument("--meta")
+    x.add_argument("--agent-type")
+    x.add_argument("--session")
+    x.add_argument("--project")
+
+    ep = sub.add_parser("events", help="signals the brain hasn't processed")
+    es = ep.add_subparsers(dest="ecmd", metavar="<pending|mark-done|count-pending>")
+    es.required = True
+    x = es.add_parser("pending")
+    g = x.add_mutually_exclusive_group()
+    g.add_argument("--project")
+    g.add_argument("--all", action="store_true")
+    x.add_argument("--limit", type=int)
+    x.add_argument("--json", action="store_true")
+    x = es.add_parser("mark-done")
+    x.add_argument("--upto", required=True)
+    x.add_argument("--project")
+    x = es.add_parser("count-pending")
+    x.add_argument("--project")
+
+    x = sub.add_parser("status", help="one line of what is new; empty when nothing is")
+    x.add_argument("--json", action="store_true")
+    x.add_argument("--mark-seen", action="store_true")
+
+    qp = sub.add_parser("queue", help="items for the user's review")
+    qs = qp.add_subparsers(dest="qcmd", metavar="<add|list|show|done>")
+    qs.required = True
+    x = qs.add_parser("add")
+    x.add_argument("--title", required=True)
+    x.add_argument("--kind", choices=queue_items.KINDS, default="note")
+    x.add_argument("--body", help="the body, or - to read stdin")
+    x.add_argument("--project")
+    x = qs.add_parser("list")
+    x.add_argument("--json", action="store_true")
+    x.add_argument("--all", action="store_true", help="include done items")
+    x.add_argument("--project")
+    for name in ("show", "done"):
+        x = qs.add_parser(name)
+        x.add_argument("id")
+        x.add_argument("--project")
+
+    pr = sub.add_parser("prs", help="track the factory's pull requests (gh api only)")
+    prs_ = pr.add_subparsers(dest="prcmd", metavar="<track|list|sync>")
+    prs_.required = True
+    x = prs_.add_parser("track")
+    x.add_argument("url")
+    prs_.add_parser("list")
+    prs_.add_parser("sync", help="record merges, closes and the user's new comments as pr_outcome events")
+
+    wp = sub.add_parser("worktrees", help="remove finished implementer worktrees")
+    ws = wp.add_subparsers(dest="wcmd", metavar="<clean>")
+    ws.required = True
+    x = ws.add_parser("clean", help="remove clean, unlocked worktrees under .claude/worktrees whose work is merged")
+    x.add_argument("--dry-run", action="store_true")
+    x.add_argument("--json", action="store_true")
+
+    x = sub.add_parser("export", help="copy the data dir")
+    x.add_argument("--out")
+
+    sub.add_parser("import-legacy", help="import a legacy factory (import-legacy <dir> [--project K] [--dry-run])",
+                   add_help=False)
+    return p
+
+
+HANDLERS = {
+    "paths": cmd_paths, "doctor": cmd_doctor, "project": cmd_project, "lesson": cmd_lesson,
+    "context": cmd_context, "event": cmd_event, "events": cmd_events, "status": cmd_status,
+    "queue": cmd_queue, "prs": cmd_prs, "worktrees": cmd_worktrees, "export": cmd_export,
+}
+
+
+def main(argv=None) -> int:
+    argv = list(sys.argv[1:] if argv is None else argv)
+    try:
+        if argv and argv[0] == "import-legacy":
+            return cmd_import_legacy(None, argv[1:])
+        args = build_parser().parse_args(argv)
+        return HANDLERS[args.cmd](args)
+    except AFError as e:
+        sys.stderr.write(f"{PROG}: {e}\n")
+        return 1
+    except KeyboardInterrupt:
+        return 130
+    except BrokenPipeError:
+        return 0
+    except OSError as e:
+        sys.stderr.write(f"{PROG}: {e}\n")
+        return 1

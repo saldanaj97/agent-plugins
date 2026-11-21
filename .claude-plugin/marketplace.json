@@ -1,0 +1,15 @@
+{
+  "name": "agent-factory",
+  "owner": {
+    "name": "saldanaj97"
+  },
+  "description": "A software factory for Claude Code: a chief, leads and workers that learn your preferences.",
+  "plugins": [
+    {
+      "name": "agent-factory",
+      "source": "./plugins/agent-factory",
+      "description": "A chief, five leads and their workers that take work to an open pull request or a finished draft, and learn your preferences as they go.",
+      "category": "productivity"
+    }
+  ]
+}
