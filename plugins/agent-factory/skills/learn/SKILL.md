@@ -26,8 +26,9 @@ and the first one waiting in any project, if there is one:
 
 ## Steps
 
-1. If both counts above are 0 and no event is shown waiting in any project, tell the user there is nothing new to learn from, and stop. The brain reads every project's signals, not only this one's. If a count shows an error instead of a number, run `agent-factory events count-pending` again; if it still fails, tell the user the error and stop.
-2. If a brain is already running in this session, tell the user and stop.
-3. Start the brain with the Agent tool: `subagent_type: "agent-factory:brain"`, `name: "brain"`, in the background, with the prompt "Consolidate the pending signals into lessons." Add "Only this project's signals." when the user asked for this project only ($ARGUMENTS).
-4. Tell the user in one line that the brain is running and that you will pass on its summary.
-5. When its summary arrives, give the user, in a few lines: the lessons now in force, then each lesson waiting for their answer, with a pointer to `/agent-factory:brain` to answer them.
+1. Run `agent-factory vcs sync --all` first. It reads version control history only for projects the user opted in, and prints one line per project. Tell the user in one line if it recorded anything, and if it failed, the line that failed; then go on. Its new signals are not in the counts above, so read them again with `agent-factory events count-pending --project <key>` for each project that recorded something.
+2. If both counts above are 0 and no event is shown waiting in any project, tell the user there is nothing new to learn from, and stop. The brain reads every project's signals, not only this one's. If a count shows an error instead of a number, run `agent-factory events count-pending` again; if it still fails, tell the user the error and stop.
+3. If a brain is already running in this session, tell the user and stop.
+4. Start the brain with the Agent tool: `subagent_type: "agent-factory:brain"`, `name: "brain"`, in the background, with the prompt "Consolidate the pending signals into lessons." Add "Only this project's signals." when the user asked for this project only ($ARGUMENTS).
+5. Tell the user in one line that the brain is running and that you will pass on its summary.
+6. When its summary arrives, give the user, in a few lines: the lessons now in force, then each lesson waiting for their answer, with a pointer to `/agent-factory:brain` to answer them.

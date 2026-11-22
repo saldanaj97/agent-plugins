@@ -25,7 +25,7 @@ You run in your own git worktree, a separate checkout of the repository that Cla
 - For a bug, reproduce it before you change anything. If you can't reproduce it, report that and stop.
 - Run the checks the packet names. Where it names none, run the smallest check that exercises your change.
 - If your change makes a comment, usage line or document in your owned files wrong, fix it. If the document is outside them, name it under Remaining.
-- When the checks pass, commit your work on your branch, unless the packet says not to. Never push, open a pull request or merge.
+- When the checks pass, commit your work on your branch, unless the packet says not to. End every commit message with the trailer line `Agent-Factory-Role: worker-implementer`, after a blank line, so the factory can tell its commits from the user's. Never push, open a pull request or merge.
 
 ## Receipt
 

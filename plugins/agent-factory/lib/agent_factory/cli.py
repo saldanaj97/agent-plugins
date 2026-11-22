@@ -115,14 +115,14 @@ def cmd_doctor(a):
         _out("FAIL git not found")
     rc, txt = _version(["gh", "--version"])
     if rc is None:
-        _out("warn gh not installed (needed only for prs track and prs sync)")
+        _out("warn gh not installed (needed for pull requests and vcs levels factory-prs and all)")
     else:
         ver = txt.splitlines()[0].replace("gh version", "").strip() if txt else ""
         arc, _ = _version(["gh", "auth", "status"])
         if arc == 0:
             _out(f"ok   gh {ver} (signed in)")
         else:
-            _out(f"warn gh {ver} not signed in (run gh auth login for prs sync)")
+            _out(f"warn gh {ver} not signed in (run gh auth login for pull requests and vcs sync)")
     d = paths.data_dir()
     try:
         paths.ensure_layout(d)

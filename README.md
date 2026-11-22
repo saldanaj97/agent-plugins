@@ -60,6 +60,21 @@ Lessons have a trust level:
 
 The same lesson learned in two or more projects is promoted to a lesson for all your projects.
 
+### Learning from version control (opt-in)
+
+The factory can also learn from a project's history: what you change in its work before you ship it, what you revert, and how you review. It is off for every project until you turn it on, during `/agent-factory:setup` or with `agent-factory project set vcs.level=<level>`:
+
+| Level | Reads |
+| --- | --- |
+| `off` (default) | Nothing |
+| `local` | Git history in your clone: commits you add on top of the factory's work, and reverts or quick fixes after it merged. Needs no GitHub |
+| `factory-prs` | Also, on pull requests the factory opened: your review comments with the file and code they were on, how many rounds of changes you asked for, commits you pushed before merging, and checks that failed on the factory's pushes. Needs `gh` |
+| `all` | Also your reviews of pull requests the factory didn't open (yours and others'), issues you closed as not planned, and bugs traced back to factory work |
+
+`vcs.third_party=yes` adds other people's and bots' comments (on `factory-prs` or `all`). They are evidence only: they can support a lesson your own words or actions point to, never make one. Everything read from version control is a correction or evidence, never a rule you stated, so its lessons start on trial.
+
+To tell its commits from yours, the factory ends its own commit messages with an `Agent-Factory-Role:` trailer and records the branch head each time it hands work back (`agent-factory vcs handback`, and `prs track` for pull requests). `agent-factory vcs sync` reads what is new; the chief runs it when you say you reviewed or merged its work, and `/agent-factory:learn` runs it first. The first sync of a project looks back 30 days.
+
 | Command | Does |
 | --- | --- |
 | `/agent-factory:remember <rule>` | Adds a rule you state, active at once |
@@ -124,7 +139,7 @@ In a registered project, and only there, the hooks save these signals to the dat
 - every prompt you type in the main session, word for word (text you paste is kept but never read as a rule you stated);
 - the final report of each factory role;
 - tool calls auto mode denied;
-- merges, closes and your review comments on pull requests the factory opened, when `prs sync` runs.
+- in a project you opted in to version control learning, what its level allows, when `vcs sync` runs (see [Learning from version control](#learning-from-version-control-opt-in)).
 
 Each signal is capped at 4,000 characters. Harness messages such as background task notices are skipped. Nothing leaves your machine. Sessions in folders you haven't registered record nothing.
 
@@ -144,7 +159,8 @@ The plugin puts `agent-factory` on the Bash tool's PATH, so roles and your sessi
 | `lesson add\|set\|accept\|forget\|promote` | Changes lessons. `accept`, `forget` and making a lesson active need your own session |
 | `context --role <role>` | The lesson text a role receives when it starts |
 | `queue list\|show\|add\|done` | The review queue |
-| `prs track\|list\|sync` | Pull requests the factory opened, and their outcome |
+| `prs track\|list\|sync` | Pull requests the factory opened, and their outcome (sync reads only opted-in projects) |
+| `vcs sync\|handback\|show` | Learning from version control: read what is new, record a handback, show the project's setting |
 | `events pending` | Signals the brain hasn't read yet |
 | `worktrees clean` | Removes finished implementer worktrees |
 | `export --out <dir>` | Copies the data folder |
@@ -179,7 +195,7 @@ Restart Claude Code after updating. Updates never touch the data folder.
 - **Roles don't get my lessons.** Run `agent-factory paths` in the repository: `registered` must be `True`. Then run `agent-factory context --role lead-eng` to see the text that role receives. Lessons with status `proposed` or `retired` are not applied.
 - **A rule I stated didn't become a lesson.** At session start, the factory starts the brain in the background when 15 or more signals are waiting or it hasn't run for a day. Run `/agent-factory:learn` to process them now, or use `/agent-factory:remember` to add the rule at once.
 - **`agent-factory: command not found`.** Use `"$AGENT_FACTORY_BIN/agent-factory"`, or restart the session so the plugin's `bin` folder is on the PATH.
-- **Pull request outcomes aren't recorded.** `prs sync` needs `gh` signed in (`gh auth status`).
+- **Pull request outcomes aren't recorded.** Version control learning is off by default: `agent-factory vcs show` prints the project's level. `factory-prs` and `all` need `gh` signed in (`gh auth status`).
 - **Something else.** `agent-factory doctor` checks the machine; `/agent-factory:setup` shows the project as registered.
 
 ## License
