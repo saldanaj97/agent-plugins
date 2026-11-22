@@ -1,6 +1,6 @@
 {
   "name": "agent-factory",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "A software factory in Claude Code: a chief, five leads and their workers take work to an open pull request or a finished draft, and learn your preferences as they go.",
   "author": {
     "name": "saldanaj97"
@@ -20,6 +20,14 @@
       "title": "Data folder",
       "description": "Where the factory keeps lessons, signals and project entries. Leave empty to use ~/.agent-factory. Uninstalling the plugin never deletes it.",
       "required": false
+    },
+    "team_panel": {
+      "type": "boolean",
+      "title": "Team panel",
+      "description": "Show the live team panel (the chief, its leads and their workers) above the prompt, and as a side pane in the desktop app and VS Code. /agent-factory:panel on|off changes it for one session.",
+      "default": true,
+      "required": false
     }
-  }
+  },
+  "types": "./types/index.d.ts"
 }

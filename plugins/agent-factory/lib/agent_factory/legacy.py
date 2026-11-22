@@ -25,11 +25,11 @@ from pathlib import Path
 # Legacy brain folders, and the roles that read them.
 DOMAIN_ROLES = {
     "general": ["all"],
-    "engineering": ["eng-lead", "implementer", "tester", "reviewer"],
-    "product": ["product-lead"],
-    "design": ["design-lead"],
-    "marketing": ["marketing-lead", "mkt-writer", "mkt-brand"],
-    "operations": ["ops-lead"],
+    "engineering": ["lead-eng", "worker-implementer", "worker-tester", "worker-reviewer"],
+    "product": ["lead-product"],
+    "design": ["lead-design"],
+    "marketing": ["lead-marketing", "worker-writer", "worker-brand"],
+    "operations": ["lead-ops"],
 }
 
 # A rule that loosens a limit is a safety lesson: only the user can make it active.

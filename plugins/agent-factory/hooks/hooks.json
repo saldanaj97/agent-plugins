@@ -1,5 +1,5 @@
 {
-  "description": "agent-factory: export the data dir, inject learned preferences into factory roles, capture signals for the brain, and guard what factory roles may run.",
+  "description": "agent-factory: export the data dir, inject learned preferences into factory roles, capture signals for the brain, guard what factory roles may run, title the chief's session, and draw the live team panel.",
   "hooks": {
     "SessionStart": [
       {
@@ -24,6 +24,14 @@
             "command": "python3",
             "args": [
               "${CLAUDE_PLUGIN_ROOT}/hooks/capture_prompt.py"
+            ],
+            "timeout": 10
+          },
+          {
+            "type": "command",
+            "command": "python3",
+            "args": [
+              "${CLAUDE_PLUGIN_ROOT}/hooks/chief_title.py"
             ],
             "timeout": 10
           }
@@ -104,5 +112,8 @@
         ]
       }
     ]
-  }
+  },
+  "modules": [
+    "./team-panel.tsx"
+  ]
 }

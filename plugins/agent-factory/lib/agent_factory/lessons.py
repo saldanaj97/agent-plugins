@@ -10,8 +10,8 @@ from .projects import registered
 from .util import AFError, locked, now_iso, parse_iso, read_doc, write_doc
 
 ROLES = (
-    "chief", "eng-lead", "product-lead", "design-lead", "marketing-lead", "ops-lead",
-    "implementer", "tester", "reviewer", "mkt-writer", "mkt-brand", "brain",
+    "chief", "lead-eng", "lead-product", "lead-design", "lead-marketing", "lead-ops",
+    "worker-implementer", "worker-tester", "worker-reviewer", "worker-writer", "worker-brand", "brain",
 )
 SCOPES = ("user", "project")
 STATUSES = ("active", "trial", "proposed", "retired")
@@ -26,11 +26,21 @@ CONTEXT_HEADER = "Learned preferences from past work with this user. Follow them
 ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
 
 
+# Role names before 0.2.0, when leads and workers got rank prefixes. Lessons written
+# with them, and legacy imports, keep matching.
+OLD_ROLES = {
+    "eng-lead": "lead-eng", "product-lead": "lead-product", "design-lead": "lead-design",
+    "marketing-lead": "lead-marketing", "ops-lead": "lead-ops",
+    "implementer": "worker-implementer", "tester": "worker-tester", "reviewer": "worker-reviewer",
+    "mkt-writer": "worker-writer", "mkt-brand": "worker-brand",
+}
+
+
 def bare_role(role: str) -> str:
     role = (role or "").strip()
     if role.startswith("agent-factory:"):
         role = role.split(":", 1)[1]
-    return role
+    return OLD_ROLES.get(role, role)
 
 
 def norm_roles(roles):

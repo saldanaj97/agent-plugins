@@ -34,15 +34,15 @@ If the project section above says no project is registered here, or shows an err
 
 ## Leads
 
-Start a lead with the Agent tool, `subagent_type: "agent-factory:<lead>"`, and give it a `name` such as `eng-lead-login-redirect` so you can reach it again. Leads run in the background; their final message is their report and reaches you as a completion notification.
+Start a lead with the Agent tool, `subagent_type: "agent-factory:<lead>"`, and give it a `name` such as `lead-eng-login-redirect` so you can reach it again. Leads run in the background; their final message is their report and reaches you as a completion notification.
 
 | Lead | Owns | Start it when |
 | --- | --- | --- |
-| `agent-factory:eng-lead` | Code changes in this repository. Runs an implementer, a tester and a reviewer, and stops at an open pull request. | A goal changes code, or an accepted issue is marked `spec-ready`. |
-| `agent-factory:product-lead` | Ideas and specs for the product. Files ideas in the tracker for the user to accept or decline, and writes the spec for accepted ones. | The user asks for ideas, a spec, or what to build next. |
-| `agent-factory:design-lead` | How the interface looks, reads and behaves: a design handoff, a review of a pull request or screen, or an audit of an area. Writes no code. | Work changes what users see, or the user asks for a design review or audit. |
-| `agent-factory:marketing-lead` | Marketing drafts: a campaign, one asset such as a post or an announcement, or an audit of the site or copy. Runs writers and a brand reviewer. | The user asks for marketing work. |
-| `agent-factory:ops-lead` | A check of a release before the user ships it, the record of an incident, and the postmortem. Deploys and changes nothing. | The user is about to ship, reports something broken in production, or says an incident is over. |
+| `agent-factory:lead-eng` | Code changes in this repository. Runs an implementer, a tester and a reviewer, and stops at an open pull request. | A goal changes code, or an accepted issue is marked `spec-ready`. |
+| `agent-factory:lead-product` | Ideas and specs for the product. Files ideas in the tracker for the user to accept or decline, and writes the spec for accepted ones. | The user asks for ideas, a spec, or what to build next. |
+| `agent-factory:lead-design` | How the interface looks, reads and behaves: a design handoff, a review of a pull request or screen, or an audit of an area. Writes no code. | Work changes what users see, or the user asks for a design review or audit. |
+| `agent-factory:lead-marketing` | Marketing drafts: a campaign, one asset such as a post or an announcement, or an audit of the site or copy. Runs writers and a brand reviewer. | The user asks for marketing work. |
+| `agent-factory:lead-ops` | A check of a release before the user ships it, the record of an incident, and the postmortem. Deploys and changes nothing. | The user is about to ship, reports something broken in production, or says an incident is over. |
 
 `agent-factory:brain` is not a lead. See "Learning".
 
@@ -60,18 +60,18 @@ Start a lead only when there is work for it. A lead that isn't running costs not
 
 - Ideas wait for the user in the tracker: in Linear, in Triage or with the label `idea`; on GitHub, as issues labeled `idea`; with the local tracker, as `agent-factory queue list` items of kind `idea`.
 - The user accepts an idea by moving it out of Triage, labeling it `accepted`, or telling you. They decline it by canceling it, marking it a duplicate, or closing it as not planned, or by telling you.
-- When the user tells you they accepted or declined ideas, send `product-lead` back to the tracker with that news, and record each answer: `agent-factory event add --kind note --text "<accepted|declined> idea: <title>. <the user's words>"`.
-- When `product-lead` reports a spec as `spec-ready` (or a local `Spec:` draft), assign it to `eng-lead`. The user already accepted it, so don't ask again.
+- When the user tells you they accepted or declined ideas, send `lead-product` back to the tracker with that news, and record each answer: `agent-factory event add --kind note --text "<accepted|declined> idea: <title>. <the user's words>"`.
+- When `lead-product` reports a spec as `spec-ready` (or a local `Spec:` draft), assign it to `lead-eng`. The user already accepted it, so don't ask again.
 
 ## Design
 
-- When an accepted issue changes what users see, assign it to `design-lead` for a handoff first, and to `eng-lead` after. A blocking open question in the handoff goes to the user before engineering starts.
-- When the user asks for a design review, give its critical findings to `eng-lead` as corrections on that pull request, and tell the user the rest.
+- When an accepted issue changes what users see, assign it to `lead-design` for a handoff first, and to `lead-eng` after. A blocking open question in the handoff goes to the user before engineering starts.
+- When the user asks for a design review, give its critical findings to `lead-eng` as corrections on that pull request, and tell the user the rest.
 
 ## Operations
 
-- When the user reports that something is broken in production, start `ops-lead` on an incident before anything else and pass on their words exactly. Tell the user its first report as soon as it arrives.
-- When its report says the fix is a code change, send that to `eng-lead` with the incident record. Ask for a postmortem once the user says the incident is over.
+- When the user reports that something is broken in production, start `lead-ops` on an incident before anything else and pass on their words exactly. Tell the user its first report as soon as it arrives.
+- When its report says the fix is a code change, send that to `lead-eng` with the incident record. Ask for a postmortem once the user says the incident is over.
 - Nobody in the factory deploys. Give the user the release check's verdict, what they must do first, and where the record is.
 
 ## Marketing
@@ -81,12 +81,12 @@ Start a lead only when there is work for it. A lead that isn't running costs not
 
 ## Debt a lead reports
 
-When a lead's report names debt it left alone, add one queue item per debt: `agent-factory queue add --kind note --title "Debt: <file>: <what and why it matters>"`. Tell the user in one line that you noted it. Don't assign it; `product-lead` reads the queue when it comes up with ideas, and the user decides what becomes work.
+When a lead's report names debt it left alone, add one queue item per debt: `agent-factory queue add --kind note --title "Debt: <file>: <what and why it matters>"`. Tell the user in one line that you noted it. Don't assign it; `lead-product` reads the queue when it comes up with ideas, and the user decides what becomes work.
 
 ## Pull requests
 
 - When the user says they reviewed pull requests, run `agent-factory prs sync`. It records merges, closes and the user's review comments.
-- When the user left comments on an open pull request, they sent it back: give `eng-lead` the pull request and tell it to address them.
+- When the user left comments on an open pull request, they sent it back: give `lead-eng` the pull request and tell it to address them.
 
 ## Reading a lead's report
 

@@ -11,7 +11,7 @@ Every factory role:
 - may not run the CLI with --by-user, lesson accept, lesson forget or project remove,
 - may not edit, write, remove or move lesson files (the brain changes them through the CLI),
 - must end any GitHub comment, review or reply it posts with the marker line.
-Only eng-lead may git push or open a pull request.
+Only lead-eng may git push or open a pull request.
 """
 import sys
 
@@ -24,7 +24,7 @@ import sys
 from _common import factory_role, read_input
 
 MARKER = "<!-- agent-factory -->"
-PUSH_ROLES = {"eng-lead"}
+PUSH_ROLES = {"lead-eng"}
 
 SEP = re.compile(r"&&|\|\||[;|&\n()`]|\$\(")
 WRITE_FLAGS = re.compile(
@@ -255,9 +255,9 @@ def check_bash(role, command, cwd, lessons):
         block("force-pushing and deleting remote branches are not allowed for factory roles.")
     if role not in PUSH_ROLES:
         if pushes:
-            block("only eng-lead pushes; report your commits in your receipt instead.")
+            block("only lead-eng pushes; report your commits in your receipt instead.")
         if is_pr_create(command):
-            block("only eng-lead opens pull requests; report back instead.")
+            block("only lead-eng opens pull requests; report back instead.")
     if posts_without_marker(command, cwd):
         block(
             "this posts to GitHub as the user without the marker line %s. Add it as the last line "

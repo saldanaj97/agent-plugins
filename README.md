@@ -22,16 +22,28 @@ The factory is active only in projects you have registered with setup.
 
 ## Roles
 
+Names carry the rank, and each rank has one color wherever Claude Code shows agents: leads are blue, workers green, the brain purple.
+
 | Role | Kind | Does |
 | --- | --- | --- |
 | chief | skill, runs in your session | Turns your request into assignments and starts the leads |
-| eng-lead | agent | Code work up to an open pull request; starts implementer, tester, reviewer |
-| implementer, tester, reviewer | agents | Write the change, test it, review it, and report back to eng-lead |
-| product-lead | agent | Ideas, specs and issues |
-| design-lead | agent | Interface and interaction design |
-| marketing-lead | agent | Marketing plans; starts mkt-writer and mkt-brand for drafts and brand checks |
-| ops-lead | agent | Release checks and incidents |
+| lead-eng | agent | Code work up to an open pull request; starts worker-implementer, worker-tester, worker-reviewer |
+| worker-implementer, worker-tester, worker-reviewer | agents | Write the change, test it, review it, and report back to lead-eng |
+| lead-product | agent | Ideas, specs and issues |
+| lead-design | agent | Interface and interaction design |
+| lead-marketing | agent | Marketing plans; starts worker-writer and worker-brand for drafts and brand checks |
+| lead-ops | agent | Release checks and incidents |
 | brain | agent | Turns captured signals into lessons |
+
+Lessons written for the names before 0.2.0 (`eng-lead`, `implementer` and so on) still apply to the renamed roles.
+
+## Telling the chief, leads and workers apart
+
+- **The chief's session** is titled `chief · <project>` when you run `/agent-factory:chief`. The title shows in the terminal tab, in agent view and in the desktop app's sidebar. A title you set yourself with `/rename` is kept. Plugins can't set a session's color, so run `/color red` in it yourself if you want it to stand out in agent view.
+- **The team panel** shows who is working under the chief, live: each lead, the workers it started, and the brain, in rank colors, with what each is doing and whether it is working, waiting on you or done. In the terminal and the desktop app it sits above the prompt; collapse it to its one summary line with the band's `[-]`. The desktop app and VS Code also open it as a side pane.
+  - Turn it off for every session with the plugin's `team_panel` option (`/config`).
+  - `/agent-factory:panel on`, `off` or `pane` changes it for the current session; with no argument it says whether it is on.
+  - It needs Claude Code 2.1.287 or later, and doesn't draw under `claude -p`, `--bare`, `--safe-mode` or `disableAllHooks`.
 
 Each worker ends with a receipt: what it completed, what it changed, how it verified it, and what remains. Domain skills from Anthropic's knowledge-work plugins (engineering, design, marketing, product management) are used when installed.
 
@@ -54,9 +66,9 @@ The same lesson learned in two or more projects is promoted to a lesson for all 
 | `/agent-factory:brain` | Lists lessons; accept, edit or forget them |
 | `/agent-factory:learn` | Runs the brain now on pending signals |
 
-Only your own session can accept or forget a lesson on your word. A hook blocks factory roles from doing it, from editing lesson files, from force-pushing and from merging pull requests. Only eng-lead may push and open pull requests.
+Only your own session can accept or forget a lesson on your word. A hook blocks factory roles from doing it, from editing lesson files, from force-pushing and from merging pull requests. Only lead-eng may push and open pull requests.
 
-Each implementer works in its own git worktree under `.claude/worktrees/`. At the start of each assignment, eng-lead runs `agent-factory worktrees clean`, which removes earlier implementers' worktrees once their work is merged. It touches only worktrees Claude Code created for subagents, never ones you made with `claude --worktree` or `git worktree add`. It skips any worktree that is locked or holds uncommitted files, never forces a removal and leaves branches alone.
+Each implementer works in its own git worktree under `.claude/worktrees/`. At the start of each assignment, lead-eng runs `agent-factory worktrees clean`, which removes earlier implementers' worktrees once their work is merged. It touches only worktrees Claude Code created for subagents, never ones you made with `claude --worktree` or `git worktree add`. It skips any worktree that is locked or holds uncommitted files, never forces a removal and leaves branches alone.
 
 ## Trackers and the review queue
 
@@ -70,10 +82,10 @@ Each project names a tracker when you register it. Leads read and write work the
 
 The flow is the same on each:
 
-1. product-lead files ideas.
+1. lead-product files ideas.
 2. You accept one (add the `accepted` label, or in Linear move it out of Triage) or decline it (close it with your reason in a comment). On `local`, tell the chief.
-3. product-lead writes the spec and marks it `spec-ready`.
-4. eng-lead builds it, links the pull request, and on Linear moves the issue to In Review.
+3. lead-product writes the spec and marks it `spec-ready`.
+4. lead-eng builds it, links the pull request, and on Linear moves the issue to In Review.
 
 Your reasons for accepting or declining are recorded as signals, so the brain learns what you want built.
 
@@ -162,7 +174,7 @@ Restart Claude Code after updating. Updates never touch the data folder.
 
 ## Troubleshooting
 
-- **Roles don't get my lessons.** Run `agent-factory paths` in the repository: `registered` must be `True`. Then run `agent-factory context --role eng-lead` to see the text that role receives. Lessons with status `proposed` or `retired` are not applied.
+- **Roles don't get my lessons.** Run `agent-factory paths` in the repository: `registered` must be `True`. Then run `agent-factory context --role lead-eng` to see the text that role receives. Lessons with status `proposed` or `retired` are not applied.
 - **A rule I stated didn't become a lesson.** At session start, the factory starts the brain in the background when 15 or more signals are waiting or it hasn't run for a day. Run `/agent-factory:learn` to process them now, or use `/agent-factory:remember` to add the rule at once.
 - **`agent-factory: command not found`.** Use `"$AGENT_FACTORY_BIN/agent-factory"`, or restart the session so the plugin's `bin` folder is on the PATH.
 - **Pull request outcomes aren't recorded.** `prs sync` needs `gh` signed in (`gh auth status`).
