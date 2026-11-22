@@ -1,4 +1,6 @@
-"""Raw signals: append-only JSONL per project (or _user) and month, plus the brain's cursor."""
+"""Raw signals: append-only JSONL per bucket and month, plus the brain's cursor.
+
+A project's bucket is <project folder>/signals/; the user's (_user) is <data dir>/events/_user/."""
 from __future__ import annotations
 
 import datetime
@@ -48,7 +50,7 @@ def add_event(kind, text, project=None, session_id=None, agent_type=None, meta=N
     }
     line = json.dumps(event, ensure_ascii=False) + "\n"
     paths.ensure_layout()
-    d = paths.events_dir() / bucket
+    d = paths.bucket_dir(bucket)
     d.mkdir(parents=True, exist_ok=True)
     path = d / (ts.strftime("%Y-%m") + ".jsonl")
     with open(path, "a", encoding="utf-8") as f:
@@ -63,16 +65,23 @@ def add_event(kind, text, project=None, session_id=None, agent_type=None, meta=N
 
 
 def buckets():
-    d = paths.events_dir()
-    if not d.is_dir():
-        return []
-    return sorted(p.name for p in d.iterdir() if p.is_dir())
+    """The user's bucket and every registered project's, where they hold signals."""
+    out = [paths.USER_BUCKET] if (paths.events_dir() / paths.USER_BUCKET).is_dir() else []
+    for key in sorted(paths.load_registry()):
+        d = paths.project_dir_or_none(key)
+        if d is not None and (d / "signals").is_dir():
+            out.append(key)
+    return out
 
 
 def read_bucket(bucket: str):
     out = []
-    d = paths.events_dir() / bucket
-    if not d.is_dir():
+    if bucket == paths.USER_BUCKET:
+        d = paths.bucket_dir(bucket)
+    else:
+        d = paths.project_dir_or_none(bucket)
+        d = d / "signals" if d is not None else None
+    if d is None or not d.is_dir():
         return out
     for f in sorted(d.glob("*.jsonl")):
         with open(f, encoding="utf-8") as fh:

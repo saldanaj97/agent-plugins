@@ -120,13 +120,13 @@ def _all_files(project=None, all_projects=False, include_user=True):
         files += sorted(paths.user_lessons_dir().glob("*.md"))
     keys = []
     if all_projects:
-        pd = paths.projects_dir()
-        if pd.is_dir():
-            keys = sorted(p.name for p in pd.iterdir() if p.is_dir())
+        keys = sorted(paths.load_registry())
     elif project:
         keys = [paths.check_key(project)]
     for k in keys:
-        files += sorted(paths.project_lessons_dir(k).glob("*.md"))
+        d = paths.project_dir_or_none(k)
+        if d is not None:
+            files += sorted((d / "lessons").glob("*.md"))
     return files
 
 
@@ -136,12 +136,11 @@ def find(lesson_id: str) -> Path:
     p = paths.user_lessons_dir() / (lesson_id + ".md")
     if p.is_file():
         return p
-    pd = paths.projects_dir()
-    if pd.is_dir():
-        for d in sorted(pd.iterdir()):
-            p = d / "lessons" / (lesson_id + ".md")
-            if p.is_file():
-                return p
+    for key in sorted(paths.load_registry()):
+        d = paths.project_dir_or_none(key)
+        p = d / "lessons" / (lesson_id + ".md") if d is not None else None
+        if p is not None and p.is_file():
+            return p
     raise AFError(f"no lesson {lesson_id}")
 
 
@@ -321,7 +320,8 @@ def promote(lesson_id):
 def context_text(role, project=None) -> str:
     """The injection text for a role, empty when nothing applies. Updates last_applied."""
     r = bare_role(role)
-    proj = project if (project and paths.KEY_RE.match(project) and paths.project_lessons_dir(project).is_dir()) else None
+    pd = paths.project_dir_or_none(project) if (project and paths.KEY_RE.match(project)) else None
+    proj = project if (pd is not None and (pd / "lessons").is_dir()) else None
     picked = []
     for l in list_lessons(role=r or None, project=proj):
         if l["status"] not in ("active", "trial"):

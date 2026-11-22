@@ -1,4 +1,4 @@
-"""The review queue: drafts and items for the user, D/projects/<key>/queue/<id>.md."""
+"""The review queue: drafts and items for the user, <repo>/.agent-factory/queue/<id>.md."""
 from __future__ import annotations
 
 import datetime

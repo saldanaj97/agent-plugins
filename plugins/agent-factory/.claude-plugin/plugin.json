@@ -1,6 +1,6 @@
 {
   "name": "agent-factory",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "A software factory in Claude Code: a chief, five leads and their workers take work to an open pull request or a finished draft, and learn your preferences as they go.",
   "author": {
     "name": "saldanaj97"
@@ -18,7 +18,7 @@
     "data_dir": {
       "type": "directory",
       "title": "Data folder",
-      "description": "Where the factory keeps lessons, signals and project entries. Leave empty to use ~/.agent-factory. Uninstalling the plugin never deletes it.",
+      "description": "Where the factory keeps your lessons for all projects, the list of registered projects and the brain's state. Each project's own lessons, queue and signals live in its repository's .agent-factory/ folder. Leave empty to use ~/.agent-factory. Uninstalling the plugin never deletes it.",
       "required": false
     },
     "team_panel": {

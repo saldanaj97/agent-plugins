@@ -34,7 +34,7 @@ allowed-tools:
    1. Run `agent-factory import-legacy <path> --dry-run` and show what it would import, in a few lines.
    2. On their yes, run it without `--dry-run`.
    3. Tell them how many lessons came in, and that `/agent-factory:brain` lists them.
-6. **Done.** Tell the user in two lines that the factory is active for this project, and that they give it work with `/agent-factory:chief <goal>`. If the chief started this setup, go back to its goal.
+6. **Done.** Tell the user in three lines that the factory is active for this project; that its lessons, queue and signals live in `.agent-factory/` in this repository, hidden from git through `.git/info/exclude`; and that they give it work with `/agent-factory:chief <goal>`. If the chief started this setup, go back to its goal.
 
 ## Boundaries
 
