@@ -1,8 +1,4 @@
-"""Project keys and the registry.
-
-A project's data lives in its main checkout, at <root>/.agent-factory/ (project.json,
-lessons/, queue/, signals/), hidden from git through .git/info/exclude. The data folder's
-projects.json maps each key to its root so commands run anywhere can find it."""
+"""Project keys and the project registry (D/projects/<key>/project.json)."""
 from __future__ import annotations
 
 import hashlib
@@ -84,31 +80,9 @@ def project_file(key: str) -> Path:
     return paths.project_dir(key) / "project.json"
 
 
-def _write_registry(reg: dict) -> None:
-    write_json(paths.registry_file(), dict(sorted(reg.items())))
-
-
-def registered(key, cwd=None) -> bool:
-    """True when the project's project.json exists: in cwd's clone when cwd is a clone of
-    this project (another clone being registered doesn't count), else where the registry
-    points. A clone found registered but missing from the registry (a reset data folder)
-    is added back, unless the registry points at another clone that is still registered."""
+def registered(key) -> bool:
     if not key:
         return False
-    r = repo_root(cwd) if cwd else None
-    if r is not None and project_key_for_root(r) == key:
-        data = read_json(paths.folder_in(r) / "project.json")
-        if not (isinstance(data, dict) and data.get("key") == key):
-            return False
-        reg = paths.load_registry()
-        cur = reg.get(key)
-        if cur != str(r) and not (cur and (paths.folder_in(cur) / "project.json").is_file()):
-            paths.ensure_layout()
-            with locked(paths.lock_file()):
-                reg = paths.load_registry()
-                reg[key] = str(r)
-                _write_registry(reg)
-        return True
     try:
         return project_file(key).is_file()
     except AFError:
@@ -116,38 +90,19 @@ def registered(key, cwd=None) -> bool:
 
 
 def load_project(key: str):
-    try:
-        return read_json(project_file(key))
-    except AFError:
-        return None
+    return read_json(project_file(key))
 
 
 def list_projects():
     out = []
-    for key in sorted(paths.load_registry()):
-        data = load_project(key)
+    d = paths.projects_dir()
+    if not d.is_dir():
+        return out
+    for p in sorted(d.iterdir()):
+        data = read_json(p / "project.json")
         if isinstance(data, dict):
             out.append(data)
     return out
-
-
-def _exclude(root: Path) -> None:
-    """Hide the project folder from git in this clone only: nothing in the repository changes."""
-    common = _git(["rev-parse", "--path-format=absolute", "--git-common-dir"], root)
-    if not common:
-        return
-    line = "/" + "/".join(paths.PROJECT_FOLDER) + "/"
-    f = Path(common) / "info" / "exclude"
-    try:
-        text = f.read_text(encoding="utf-8")
-    except FileNotFoundError:
-        text = ""
-    if line in text.splitlines():
-        return
-    f.parent.mkdir(parents=True, exist_ok=True)
-    sep = "" if not text or text.endswith("\n") else "\n"
-    with open(f, "a", encoding="utf-8") as fh:
-        fh.write(sep + "# agent-factory: this project's lessons, queue and signals\n" + line + "\n")
 
 
 def _tracker(value, current=None):
@@ -181,17 +136,8 @@ def init_project(root, name=None, about=None, tracker=None, key=None) -> dict:
     if r is None:
         r = Path(os.path.abspath(str(root)))
     paths.ensure_layout()
-    pd = paths.folder_in(r)
     with locked(paths.lock_file()):
-        reg = paths.load_registry()
-        other = reg.get(key)
-        if other and other != str(r) and (paths.folder_in(other) / "project.json").is_file():
-            raise AFError(
-                f"{key} is already registered in another clone, {other}. The factory keeps one "
-                f"registered clone per repository: run `agent-factory project remove` there first "
-                f"(its lessons stay in its folder)."
-            )
-        data = read_json(pd / "project.json")
+        data = load_project(key)
         if isinstance(data, dict):
             if name is not None:
                 data["name"] = name
@@ -213,49 +159,40 @@ def init_project(root, name=None, about=None, tracker=None, key=None) -> dict:
                 "created": now_iso(),
                 "tracker": _tracker(tracker),
             }
-        for sub in ("lessons", "queue", "signals"):
-            (pd / sub).mkdir(parents=True, exist_ok=True)
-        # Ignored from inside too, so the folder stays out of git even if .git/info/exclude
-        # can't be written.
-        if not (pd / ".gitignore").is_file():
-            (pd / ".gitignore").write_text("*\n", encoding="utf-8")
+        pd = paths.project_dir(key)
+        (pd / "lessons").mkdir(parents=True, exist_ok=True)
+        (pd / "queue").mkdir(parents=True, exist_ok=True)
         write_json(pd / "project.json", data)
-        reg[key] = str(r)
-        _write_registry(reg)
-    _exclude(r)
     return data
 
 
-def remove_project(key: str, purge: bool = False, cwd=None) -> list:
+def remove_project(key: str, purge: bool = False) -> list:
     """Unregister a project: its hooks stop recording and roles stop getting its lessons.
 
-    Without purge only project.json and the registry entry go, so lessons, the queue and
-    signals stay in the project's folder and a later init picks them up again. With purge
-    the whole folder goes. Returns the paths removed."""
+    Without purge only project.json goes, so lessons, the queue and signals stay and a
+    later init picks them up again. With purge the project's folder and its signals go too.
+    Returns the paths removed."""
     import shutil
 
     paths.check_key(key)
     if key == paths.USER_BUCKET:
         raise AFError("the user bucket is not a project")
-    reg = paths.load_registry()
-    if cwd and project_key(cwd) == key:
-        root = str(repo_root(cwd))
-    else:
-        root = reg.get(key)
-    pd = paths.folder_in(root) if root else None
-    if not registered(key, cwd=cwd) and not (purge and pd is not None and pd.exists()):
+    pd = paths.project_dir(key)
+    ev = paths.events_dir() / key
+    if not registered(key) and not (purge and (pd.exists() or ev.exists())):
         raise AFError(f"project {key} is not registered")
     removed = []
     with locked(paths.lock_file()):
-        if purge and pd is not None and pd.is_dir():
-            shutil.rmtree(pd)
-            removed.append(str(pd))
-        elif pd is not None and (pd / "project.json").is_file():
-            (pd / "project.json").unlink()
-            removed.append(str(pd / "project.json"))
-        if reg.get(key) == root:
-            del reg[key]
-            _write_registry(reg)
+        if purge:
+            for p in (pd, ev):
+                if p.is_dir():
+                    shutil.rmtree(p)
+                    removed.append(str(p))
+        else:
+            f = project_file(key)
+            if f.is_file():
+                f.unlink()
+                removed.append(str(f))
     return removed
 
 
@@ -299,3 +236,82 @@ def project_for_repo_slug(slug: str):
         if p.get("key") == slug or (p.get("remote") and remote_slug(p["remote"]) == slug):
             return p.get("key")
     return None
+
+
+REPO_FOLDER = ".agent-factory"
+
+
+def migrate_repo_folders() -> list:
+    """Move project data that version 0.3.0 kept inside repositories back to the data folder.
+
+    0.3.0 stored each project at <repo>/.agent-factory/ (project.json, lessons/, queue/,
+    signals/) and listed the repositories in <data dir>/projects.json. This moves each one to
+    <data dir>/projects/<key>/ and its signals to <data dir>/events/<key>/, never overwriting a
+    file that is already there. A repository folder is removed once nothing of the user's is
+    left in it; projects.json goes once every listed project is moved. Returns
+    (key, repo folder, what happened) for each project it found. Safe to run again."""
+    import json
+    import shutil
+
+    from .util import atomic_write
+
+    reg_file = paths.data_dir() / "projects.json"
+    try:
+        reg = json.loads(reg_file.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return []
+    if not isinstance(reg, dict):
+        return []
+    out, pending = [], False
+    paths.ensure_layout()
+    with locked(paths.lock_file()):
+        for key, root in sorted(reg.items()):
+            if not isinstance(root, str) or not paths.KEY_RE.match(key or ""):
+                continue
+            src = Path(root) / REPO_FOLDER
+            if not src.is_dir():
+                out.append((key, str(src), "nothing to move"))
+                continue
+            dst = paths.projects_dir() / key
+            kept = []
+            for sub in ("lessons", "queue"):
+                (dst / sub).mkdir(parents=True, exist_ok=True)
+                if (src / sub).is_dir():
+                    for f in sorted((src / sub).iterdir()):
+                        if f.is_file() and not (dst / sub / f.name).exists():
+                            shutil.move(str(f), str(dst / sub / f.name))
+                        elif f.is_file():
+                            kept.append(f"{sub}/{f.name}")
+            if (src / "project.json").is_file():
+                if not (dst / "project.json").exists():
+                    shutil.move(str(src / "project.json"), str(dst / "project.json"))
+                else:
+                    kept.append("project.json")
+            if (src / "signals").is_dir():
+                ev = paths.events_dir() / key
+                ev.mkdir(parents=True, exist_ok=True)
+                for f in sorted((src / "signals").glob("*.jsonl")):
+                    t = ev / f.name
+                    seen, lines = set(), []
+                    for part in ((t.read_text(encoding="utf-8") if t.exists() else ""), f.read_text(encoding="utf-8")):
+                        for line in part.splitlines():
+                            try:
+                                eid = json.loads(line).get("id")
+                            except (ValueError, AttributeError):
+                                continue
+                            if eid and eid not in seen:
+                                seen.add(eid)
+                                lines.append((json.loads(line).get("ts") or "", line))
+                    lines.sort(key=lambda x: x[0])
+                    atomic_write(t, "".join(l + "\n" for _, l in lines))
+                    f.unlink()
+            leftovers = [p for p in src.rglob("*") if p.is_file() and p.name != ".gitignore"]
+            if not leftovers:
+                shutil.rmtree(src)
+                out.append((key, str(src), "moved; repository folder removed"))
+            else:
+                pending = True
+                out.append((key, str(src), "moved; kept because these already exist in the data folder: " + ", ".join(kept or [str(p.relative_to(src)) for p in leftovers])))
+        if not pending:
+            reg_file.unlink()
+    return out

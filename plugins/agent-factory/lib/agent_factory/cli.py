@@ -81,7 +81,7 @@ def cmd_paths(a):
     info = {
         "data_dir": str(d),
         "project_key": key,
-        "project_dir": str(paths.folder_in(projects.repo_root(os.getcwd()))) if key else None,
+        "project_dir": str(paths.project_dir(key)) if key else None,
         "registered": projects.registered(key) if key else False,
         "pointer_file": str(paths.pointer_file()),
     }
@@ -189,7 +189,7 @@ def cmd_project(a):
         key = _project_arg(a.project) or None
         if not key:
             raise AFError("not inside a git repository, so there is no project here (pass --project)")
-        removed = projects.remove_project(key, purge=a.purge, cwd=os.getcwd())
+        removed = projects.remove_project(key, purge=a.purge)
         if a.purge:
             _out(f"removed project {key} with its lessons, queue and signals")
         else:
@@ -433,13 +433,8 @@ def cmd_export(a):
         pass
     if out.exists() and (not out.is_dir() or any(out.iterdir())):
         raise AFError(f"{out} exists and is not empty")
-    skip = shutil.ignore_patterns(".lock", "*.tmp")
-    shutil.copytree(str(d), str(out), dirs_exist_ok=True, ignore=skip)
-    # Each registered project's folder lives in its repository; copy it under projects/<key>/.
-    for key in sorted(paths.load_registry()):
-        pd = paths.project_dir_or_none(key)
-        if pd is not None and pd.is_dir():
-            shutil.copytree(str(pd), str(out / "projects" / key), dirs_exist_ok=True, ignore=skip)
+    shutil.copytree(str(d), str(out), dirs_exist_ok=True,
+                    ignore=shutil.ignore_patterns(".lock", "*.tmp"))
     _out(str(out))
     return 0
 
@@ -589,7 +584,7 @@ def build_parser():
     x.add_argument("--dry-run", action="store_true")
     x.add_argument("--json", action="store_true")
 
-    x = sub.add_parser("export", help="copy the data dir and every registered project's folder")
+    x = sub.add_parser("export", help="copy the data dir")
     x.add_argument("--out")
 
     sub.add_parser("import-legacy", help="import a legacy factory (import-legacy <dir> [--project K] [--dry-run])",

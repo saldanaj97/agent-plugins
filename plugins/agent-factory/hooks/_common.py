@@ -41,7 +41,7 @@ def registered_project(api, cwd):
     if not cwd:
         return None
     key = api.project_key(cwd)
-    if key and api.project_registered(key, cwd):
+    if key and api.project_registered(key):
         return key
     return None
 

@@ -70,6 +70,11 @@ def main():
     except Exception:
         pass
     data_dir = str(api.data_dir())
+    # Bring back project data that version 0.3.0 kept inside repositories. No-op once done.
+    try:
+        api.migrate_repo_folders()
+    except Exception:
+        pass
     try:
         export_env(data_dir)
     except Exception:

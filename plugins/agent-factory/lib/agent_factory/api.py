@@ -20,12 +20,12 @@ def project_key(cwd: str) -> Optional[str]:
     return _projects.project_key(cwd)
 
 
-def project_registered(key, cwd=None) -> bool:
-    """Also makes cwd the folder later calls in this process resolve the project from."""
-    from . import paths as _paths
+def migrate_repo_folders():
+    return _projects.migrate_repo_folders()
 
-    _paths.use_cwd(cwd)
-    return _projects.registered(key, cwd=cwd)
+
+def project_registered(key) -> bool:
+    return _projects.registered(key)
 
 
 def add_event(kind, text, project=None, session_id=None, agent_type=None, meta=None) -> str:

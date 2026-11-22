@@ -24,7 +24,6 @@ import sys
 from _common import factory_role, read_input
 
 MARKER = "<!-- agent-factory -->"
-PROJECT_FOLDER = ".agent-factory"  # a project's data folder, inside its repository
 PUSH_ROLES = {"lead-eng"}
 
 SEP = re.compile(r"&&|\|\||[;|&\n()`]|\$\(")
@@ -82,8 +81,7 @@ class Lessons:
         return os.path.normpath(path)
 
     def protected(self, path, cwd):
-        """True for a path inside a lessons dir, or a folder whose removal removes lessons: D, D/user,
-        a project's .agent-factory/ folder."""
+        """True for a path inside a lessons dir, or D, D/user, D/projects, D/projects/<k> (removing those removes lessons)."""
         if not path:
             return False
         full = self.expand(path, cwd)
@@ -93,11 +91,6 @@ class Lessons:
         except Exception:
             pass
         for cand in candidates:
-            parts = cand.split(os.sep)
-            if PROJECT_FOLDER in parts:
-                rest = parts[parts.index(PROJECT_FOLDER) + 1:]
-                if not rest or rest[0] == "lessons":
-                    return True
             for root in self.roots:
                 if cand != root and not cand.startswith(root + os.sep):
                     continue
@@ -105,6 +98,8 @@ class Lessons:
                 if not parts:
                     return True
                 if parts[0] == "user" and (len(parts) == 1 or parts[1] == "lessons"):
+                    return True
+                if parts[0] == "projects" and (len(parts) <= 2 or parts[2] == "lessons"):
                     return True
         return False
 
@@ -253,8 +248,6 @@ def check_bash(role, command, cwd, lessons):
             block("removing a project is the user's decision; ask the main session.")
     if bash_touches_lessons(command, cwd, lessons):
         block(lesson_reason(role))
-    if re.search(r"\bgit\b[^|;&]*\bclean\b[^|;&]*\s-[a-zA-Z]*[xX]", command):
-        block("git clean -x or -X deletes the project's .agent-factory/ folder, which holds its lessons.")
     if is_merge(command):
         block("factory roles never merge pull requests; the user merges.")
     pushes = git_push_segments(command)
