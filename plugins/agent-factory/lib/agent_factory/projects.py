@@ -256,15 +256,18 @@ def migrate_repo_folders() -> list:
     from .util import atomic_write
 
     reg_file = paths.data_dir() / "projects.json"
-    try:
-        reg = json.loads(reg_file.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return []
-    if not isinstance(reg, dict):
+    if not reg_file.is_file():
         return []
     out, pending = [], False
     paths.ensure_layout()
     with locked(paths.lock_file()):
+        # Read under the lock: another session may have finished the move meanwhile.
+        try:
+            reg = json.loads(reg_file.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return []
+        if not isinstance(reg, dict):
+            return []
         for key, root in sorted(reg.items()):
             if not isinstance(root, str) or not paths.KEY_RE.match(key or ""):
                 continue
@@ -292,16 +295,24 @@ def migrate_repo_folders() -> list:
                 ev.mkdir(parents=True, exist_ok=True)
                 for f in sorted((src / "signals").glob("*.jsonl")):
                     t = ev / f.name
+                    # Merge by event id, ordered by time. A line that isn't an event with an
+                    # id is kept as it is, never dropped.
                     seen, lines = set(), []
                     for part in ((t.read_text(encoding="utf-8") if t.exists() else ""), f.read_text(encoding="utf-8")):
                         for line in part.splitlines():
-                            try:
-                                eid = json.loads(line).get("id")
-                            except (ValueError, AttributeError):
+                            if not line.strip():
                                 continue
-                            if eid and eid not in seen:
+                            try:
+                                ev_ = json.loads(line)
+                            except ValueError:
+                                ev_ = None
+                            eid = ev_.get("id") if isinstance(ev_, dict) else None
+                            if eid in seen:
+                                continue
+                            if eid:
                                 seen.add(eid)
-                                lines.append((json.loads(line).get("ts") or "", line))
+                            ts = ev_.get("ts") if isinstance(ev_, dict) else None
+                            lines.append((ts if isinstance(ts, str) else "", line))
                     lines.sort(key=lambda x: x[0])
                     atomic_write(t, "".join(l + "\n" for _, l in lines))
                     f.unlink()
@@ -313,5 +324,5 @@ def migrate_repo_folders() -> list:
                 pending = True
                 out.append((key, str(src), "moved; kept because these already exist in the data folder: " + ", ".join(kept or [str(p.relative_to(src)) for p in leftovers])))
         if not pending:
-            reg_file.unlink()
+            reg_file.unlink(missing_ok=True)
     return out
