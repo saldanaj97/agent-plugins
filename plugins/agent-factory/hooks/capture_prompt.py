@@ -13,19 +13,45 @@ import re
 from _common import factory_role, read_input, registered_project, run
 
 PASTED = re.compile(r"<pasted_content id=\"[^\"]*\">[\s\S]*?</pasted_content id=\"[^\"]*\">")
+FENCED = re.compile(r"```[\s\S]*?(```|$)")
+QUOTED = re.compile(r"^\s*>.*$", re.MULTILINE)
 SYNTHETIC = re.compile(r"\s*<(task-notification|scheduled-prompt|agent-message|cross-session-message|system-reminder)\b")
-RULE = re.compile(
-    r"\b(always|never|don[’']?t|do not|stop|from now on|going forward|in the future|"
-    r"i prefer|i'?d prefer|i'?d rather|i want you to|make sure to|make sure you|remember to|please avoid)\b",
+# A phrase that marks a rule for future work. Enough on its own.
+STANDING = re.compile(
+    r"\b(from now on|going forward|from here on|in the future|by default|as a rule|"
+    r"i prefer|i'?d prefer|i'?d rather|remember to|please avoid)\b"
+    # "every time you open a PR", not "every time I run it" or "whenever you're ready".
+    r"|\b(every time|each time|whenever)\s+you\b(?!['’]re)",
     re.IGNORECASE,
+)
+# "Always" and "never" as an instruction, at the start of a clause or after you/we/please/should:
+# "never force push", "from now on, always add". Not "it always fails" or "never mind".
+ALWAYS_NEVER = re.compile(
+    r"(?:^\s*|[,;:(]\s*|\b(?:please|you|we|and|but|so|should|must|to)\s+)(always|never)\b(?!\s+mind)",
+    re.IGNORECASE,
+)
+# A prohibition counts only in its general form: "stop adding emojis", "don't use semicolons".
+# "Stop when done", "don't worry", "don't push." and "don't change that file" are about the task at hand.
+PROHIBITION = re.compile(
+    r"\b(stop|quit)\s+\w+ing\b|\b(don[’']?t|do not)\s+(?!worry|know|think|see|have|need|mind|forget)\w+\s+\w+",
+    re.IGNORECASE,
+)
+TASK_BOUND = re.compile(
+    r"\b(this|that|these|those|here|yet|now|today|tonight|anymore|this time|for now)\b", re.IGNORECASE
 )
 
 
+def is_rule(sentence):
+    if STANDING.search(sentence) or ALWAYS_NEVER.search(sentence):
+        return True
+    return bool(PROHIBITION.search(sentence)) and not TASK_BOUND.search(sentence)
+
+
 def rule_sentences(prompt):
-    """Sentences of the user's own words (pasted text removed) that read like a standing rule."""
-    own = PASTED.sub(" ", prompt)
+    """Sentences of the user's own words (pasted, fenced and quoted text removed) that read like a standing rule."""
+    own = QUOTED.sub(" ", FENCED.sub(" ", PASTED.sub(" ", prompt)))
     sentences = re.split(r"(?<=[.!?])\s+|\n+", own)
-    return [s.strip() for s in sentences if s.strip() and RULE.search(s)]
+    return [s.strip() for s in sentences if s.strip() and is_rule(s)]
 
 
 def main():

@@ -33,7 +33,7 @@ Every change goes through the `agent-factory` CLI, which is on your PATH (or `"$
 
 Each event has a `kind`, a `project` key (or null), the `text` and `meta`.
 
-- `stated_rule_candidate`: the user's prompt reads like a standing rule. It counts as stated only when it is one: a rule for future work ("from now on", "always", "never", "I prefer"). An instruction for the task at hand ("don't change that file in this PR", "never mind") is not.
+- `stated_rule_candidate`: the user's prompt reads like a standing rule. It counts as stated only when it is one: a rule for future work ("from now on", "always", "never", "I prefer"). An instruction for the task at hand ("don't change that file in this PR", "never mind") is not. Neither is a sentence from a task brief or handoff the user pasted ("Stop when done or blocked.", "commit, no push"); check `meta.prompt_excerpt`, and if the prompt describes one piece of work, its sentences are about that work.
 - `prompt`: what the user typed in the main session. Corrections of a result ("no, use named exports"), repeated instructions and choices between options are signals. Goals and questions are not.
 - `pr_outcome`: how the user reviewed a factory pull request. A review comment of theirs is a correction. A close without merging, with a reason, is a decision. A merge without comment is a one-off, not a preference.
 - `permission_denied`: auto mode denied a tool call. The user's permission rules or auto mode's classifier denied it, not the user in the moment, and a refusal at a prompt is never recorded. Never make a lesson from denials alone; use them only as evidence for a rule the user's own words point to.
