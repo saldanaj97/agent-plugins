@@ -154,11 +154,18 @@ def cmd_project(a):
                 tracker["linear_team"] = a.linear_team
             if a.linear_project:
                 tracker["linear_project"] = a.linear_project
+        vcs = None
+        if a.vcs_level or a.vcs_third_party:
+            vcs = {}
+            if a.vcs_level:
+                vcs["level"] = a.vcs_level
+            if a.vcs_third_party:
+                vcs["third_party"] = a.vcs_third_party
         existed = False
         key = _cwd_key()
         if key:
             existed = projects.registered(key)
-        data = projects.init_project(os.getcwd(), name=a.name, about=a.about, tracker=tracker)
+        data = projects.init_project(os.getcwd(), name=a.name, about=a.about, tracker=tracker, vcs=vcs)
         _out(f"{'updated' if existed else 'registered'} project {data['key']}")
         return 0
     if a.pcmd == "show":
@@ -208,6 +215,8 @@ def _print_project(p):
     _out(f"tracker: {t.get('kind')}"
          + (f" (team {t.get('linear_team')})" if t.get("linear_team") else "")
          + (f" (project {t.get('linear_project')})" if t.get("linear_project") else ""))
+    v = projects.vcs_settings(p)
+    _out(f"vcs: {v['level']}" + (" (with third-party comments)" if v["third_party"] else ""))
 
 
 def cmd_lesson(a):
@@ -395,10 +404,54 @@ def cmd_prs(a):
             _out(f"{v.get('url')}  {v.get('project') or ''}".rstrip())
         return 0
     if a.prcmd == "sync":
-        lines, failed = prs.sync()
+        lines, failed = prs.sync(project=a.project)
         for line in lines:
             _out(line)
         return 1 if failed else 0
+    return 2
+
+
+def cmd_vcs(a):
+    from . import factory_work, vcs
+    if a.vcmd == "sync":
+        if a.all:
+            keys = [p.get("key") for p in projects.list_projects() if p.get("key")]
+        else:
+            keys = [_project_arg(a.project, require_registered=True)]
+        lines, failed = vcs.sync(keys, fetch=a.fetch)
+        for line in lines:
+            _out(line)
+        return 1 if failed else 0
+    if a.vcmd == "handback":
+        key = _project_arg(a.project, require_registered=True)
+        branch = a.branch
+        if not branch:
+            r = subprocess.run(["git", "rev-parse", "--abbrev-ref", "HEAD"], capture_output=True, text=True,
+                               stdin=subprocess.DEVNULL)
+            branch = r.stdout.strip() if r.returncode == 0 else ""
+            if not branch or branch == "HEAD":
+                raise AFError("pass --branch: the current folder is not on a branch")
+        sha = a.sha
+        if not sha:
+            r = subprocess.run(["git", "rev-parse", "--verify", "--quiet", branch + "^{commit}"],
+                               capture_output=True, text=True, stdin=subprocess.DEVNULL)
+            sha = r.stdout.strip()
+            if r.returncode != 0 or not sha:
+                raise AFError(f"no commit for branch {branch} here; pass --sha")
+        h = factory_work.record_handback(key, branch, sha, pr=a.pr, role=a.role)
+        _out(f"handback recorded: {h['branch']} at {h['sha'][:12]}")
+        return 0
+    if a.vcmd == "show":
+        key = _project_arg(a.project, require_registered=True)
+        v = projects.vcs_settings(key)
+        info = {"project": key, **v,
+                "handbacks": len(factory_work.handbacks(key)), "merges": len(factory_work.merges(key))}
+        if a.json:
+            _json(info)
+        else:
+            for k, val in info.items():
+                _out(f"{k}: {val}")
+        return 0
     return 2
 
 
@@ -469,6 +522,10 @@ def build_parser():
     x.add_argument("--tracker", choices=projects.TRACKERS)
     x.add_argument("--linear-team")
     x.add_argument("--linear-project")
+    x.add_argument("--vcs-level", choices=projects.VCS_LEVELS,
+                   help="how much version control history the factory may learn from (default off)")
+    x.add_argument("--vcs-third-party", choices=("yes", "no"),
+                   help="also learn from other people's and bots' comments, as evidence only")
     x = ps.add_parser("show")
     x.add_argument("--json", action="store_true")
     x = ps.add_parser("list")
@@ -575,7 +632,27 @@ def build_parser():
     x = prs_.add_parser("track")
     x.add_argument("url")
     prs_.add_parser("list")
-    prs_.add_parser("sync", help="record merges, closes and the user's new comments as pr_outcome events")
+    x = prs_.add_parser("sync", help="record merges, closes and the user's new comments as pr_outcome events "
+                                    "(projects opted in to vcs.level factory-prs or all only)")
+    x.add_argument("--project", help="only this project's pull requests")
+
+    vp = sub.add_parser("vcs", help="learn from version control history (opt-in per project: vcs.level)")
+    vs = vp.add_subparsers(dest="vcmd", metavar="<sync|handback|show>")
+    vs.required = True
+    x = vs.add_parser("sync", help="record what is new in the project's history as signals")
+    g = x.add_mutually_exclusive_group()
+    g.add_argument("--project")
+    g.add_argument("--all", action="store_true", help="every registered project")
+    x.add_argument("--fetch", action="store_true", help="git fetch first, so remote branches are current")
+    x = vs.add_parser("handback", help="record that the factory handed back a branch at its current commit")
+    x.add_argument("--branch", help="default: the current branch")
+    x.add_argument("--sha", help="default: the branch's head")
+    x.add_argument("--pr", help="the pull request URL, when there is one")
+    x.add_argument("--role", help="the role handing back, such as lead-eng")
+    x.add_argument("--project")
+    x = vs.add_parser("show", help="the project's vcs settings and what the factory has recorded")
+    x.add_argument("--project")
+    x.add_argument("--json", action="store_true")
 
     wp = sub.add_parser("worktrees", help="remove finished implementer worktrees")
     ws = wp.add_subparsers(dest="wcmd", metavar="<clean>")
@@ -595,7 +672,7 @@ def build_parser():
 HANDLERS = {
     "paths": cmd_paths, "doctor": cmd_doctor, "project": cmd_project, "lesson": cmd_lesson,
     "context": cmd_context, "event": cmd_event, "events": cmd_events, "status": cmd_status,
-    "queue": cmd_queue, "prs": cmd_prs, "worktrees": cmd_worktrees, "export": cmd_export,
+    "queue": cmd_queue, "prs": cmd_prs, "vcs": cmd_vcs, "worktrees": cmd_worktrees, "export": cmd_export,
 }
 
 

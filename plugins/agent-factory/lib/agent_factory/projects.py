@@ -11,7 +11,17 @@ from . import paths
 from .util import AFError, locked, now_iso, read_json, write_json
 
 TRACKERS = ("local", "linear", "github")
-FIELDS = ("name", "about", "root", "remote", "tracker.kind", "tracker.linear_team", "tracker.linear_project")
+FIELDS = ("name", "about", "root", "remote", "tracker.kind", "tracker.linear_team", "tracker.linear_project",
+          "vcs.level", "vcs.third_party")
+
+# How much of the project's version control history the factory may learn from. Off unless the
+# user opts in. Each level includes the ones before it:
+#   local        git history in the clone: the user's commits on factory work, reverts and fixes
+#   factory-prs  GitHub reviews, comments and checks on pull requests the factory opened
+#   all          every pull request and issue in the repository
+# third_party is a separate switch: comments from other people and bots (evidence only).
+VCS_LEVELS = ("off", "local", "factory-prs", "all")
+VCS_TIERS = VCS_LEVELS[1:] + ("third_party",)
 
 
 def _git(args, cwd):
@@ -125,7 +135,66 @@ def _tracker(value, current=None):
     return t
 
 
-def init_project(root, name=None, about=None, tracker=None, key=None) -> dict:
+def _vcs(value, current=None):
+    v = dict(current or {})
+    v.setdefault("level", "off")
+    v.setdefault("third_party", False)
+    if value is None:
+        return v
+    if isinstance(value, str):
+        value = {"level": value}
+    if not isinstance(value, dict):
+        raise AFError("vcs must be a level or a dict")
+    for k, x in value.items():
+        if k == "level":
+            if x not in VCS_LEVELS:
+                raise AFError(f"vcs level must be one of {', '.join(VCS_LEVELS)}")
+            v["level"] = x
+        elif k == "third_party":
+            v["third_party"] = _bool(x)
+        else:
+            raise AFError(f"unknown vcs field: {k}")
+    return v
+
+
+def _bool(x) -> bool:
+    if isinstance(x, bool):
+        return x
+    s = str(x).strip().lower()
+    if s in ("1", "true", "yes", "on"):
+        return True
+    if s in ("0", "false", "no", "off", "none", "null", ""):
+        return False
+    raise AFError(f"not a yes/no value: {x!r}")
+
+
+def vcs_settings(project) -> dict:
+    """The project's version control learning settings: {"level", "third_party"}.
+
+    project is a key or a loaded project dict. Unregistered or unknown: level off."""
+    data = project if isinstance(project, dict) else (load_project(project) if registered(project) else None)
+    if not isinstance(data, dict):
+        return _vcs(None)
+    try:
+        return _vcs(None, data.get("vcs"))
+    except AFError:
+        return _vcs(None)
+
+
+def vcs_allows(project, tier: str) -> bool:
+    """Whether the user opted this project in to tier: local, factory-prs, all or third_party.
+
+    third_party also needs at least factory-prs, since there is nothing to read without it."""
+    if tier not in VCS_TIERS:
+        raise AFError(f"vcs tier must be one of {', '.join(VCS_TIERS)}")
+    v = vcs_settings(project)
+    rank = VCS_LEVELS.index(v["level"]) if v["level"] in VCS_LEVELS else 0
+    if tier == "third_party":
+        return bool(v["third_party"]) and rank >= VCS_LEVELS.index("factory-prs")
+    return rank >= VCS_LEVELS.index(tier)
+
+
+def init_project(root, name=None, about=None, tracker=None, key=None, vcs=None) -> dict:
     """Register the project at root. Idempotent: an existing project.json is updated."""
     r = repo_root(root)
     if key is None:
@@ -144,6 +213,7 @@ def init_project(root, name=None, about=None, tracker=None, key=None) -> dict:
             if about is not None:
                 data["about"] = about
             data["tracker"] = _tracker(tracker, data.get("tracker"))
+            data["vcs"] = _vcs(vcs, data.get("vcs"))
             data["root"] = str(r)
             url = remote_url(r)
             if url:
@@ -158,6 +228,7 @@ def init_project(root, name=None, about=None, tracker=None, key=None) -> dict:
                 "about": about or "",
                 "created": now_iso(),
                 "tracker": _tracker(tracker),
+                "vcs": _vcs(vcs),
             }
         pd = paths.project_dir(key)
         (pd / "lessons").mkdir(parents=True, exist_ok=True)
@@ -210,7 +281,11 @@ def set_field(key: str, field: str, value) -> dict:
         field = "tracker.kind"
     if field not in FIELDS:
         raise AFError(f"unknown field {field!r}; one of: {', '.join(FIELDS)}")
-    if isinstance(value, str) and value.lower() in ("null", "none", ""):
+    if field == "level":
+        field = "vcs.level"
+    if field == "third_party":
+        field = "vcs.third_party"
+    if isinstance(value, str) and value.lower() in ("null", "none", "") and not field.startswith("vcs."):
         value = None if field != "about" else ""
     with locked(paths.lock_file()):
         data = load_project(key)
@@ -224,6 +299,8 @@ def set_field(key: str, field: str, value) -> dict:
                     raise AFError(f"tracker kind must be one of {', '.join(TRACKERS)}")
             t[sub] = value
             data["tracker"] = t
+        elif field.startswith("vcs."):
+            data["vcs"] = _vcs({field.split(".", 1)[1]: value}, data.get("vcs"))
         else:
             data[field] = value
         write_json(project_file(key), data)

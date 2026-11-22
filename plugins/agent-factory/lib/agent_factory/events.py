@@ -15,7 +15,15 @@ from .util import AFError, locked, now_iso, read_json, write_json
 KINDS = (
     "prompt", "stated_rule_candidate", "subagent_report", "permission_denied",
     "tool_denied", "pr_outcome", "lesson_feedback", "note",
+    # Version control signals, recorded by `agent-factory vcs sync` only for opted-in projects.
+    "user_commit",          # local: a commit the user added on top of work the factory handed back
+    "post_merge_fix",       # local: a revert or quick fix of factory work after it merged
+    "check_failure",        # factory-prs: CI checks that failed on a factory push
+    "third_party_comment",  # third_party: another person's or a bot's comment on a factory PR
+    "user_review",          # all: the user's review of a pull request the factory didn't open
+    "issue_outcome",        # all: an issue closed as not planned, or a bug traced to factory work
 )
+VCS_KINDS = KINDS[8:]
 MAX_TEXT = 4000
 
 
