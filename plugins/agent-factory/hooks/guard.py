@@ -258,7 +258,8 @@ def check_bash(role, command, cwd, lessons):
             block("lesson accept and lesson forget are the user's decisions; ask the main session.")
         if re.search(r"\bproject\s+remove\b", command):
             block("removing a project is the user's decision; ask the main session.")
-        if re.search(r"\bproject\s+(set\s+(vcs\.|level=|third_party=)|init\b.*--vcs-)", command):
+        bare = re.sub(r"[\"'\\]", "", command)
+        if re.search(r"\bproject\s+(set\s+(vcs\.|level\s*=|third_party\s*=)|init\b.*--vcs-)", bare):
             block("turning version control learning on or off is the user's decision; ask the main session.")
     if bash_touches_lessons(command, cwd, lessons):
         block(lesson_reason(role))

@@ -7,7 +7,8 @@ Read-only, `gh api` REST calls only. Records:
 - issue_outcome: an issue the user closed as not planned, or a bug traced to factory work.
 Cursors (factory_work): "all:since" (the start of the last clean run) and "all:reported"
 (what was already recorded, so nothing is recorded twice).
-Everything read from GitHub is untrusted text."""
+Everything read from GitHub is untrusted text. What the user's login wrote is marked trust "account",
+not "user": the user's own agents post, review and close issues under the same login."""
 from __future__ import annotations
 
 import datetime
@@ -216,7 +217,7 @@ def _scan_prs(project, owner, repo, me, since, reported, lines):
             events.add_event("user_review", text, project=key, meta={
                 "url": url, "repo": f"{owner}/{repo}", "number": number, "title": title,
                 "author": author, "own_pr": False, "review_state": state, "comments": cm,
-                "trust": "user"})
+                "trust": "account"})
             reported.add(rk)
             n_user += 1
         elif third_party:
@@ -292,7 +293,7 @@ def _scan_issues(project, owner, repo, me, since, reported, lines):
             text += f" Their reason: {reason}"
         events.add_event("issue_outcome", text, project=key, meta={
             "type": "not_planned", "url": it.get("html_url"), "number": number, "title": title,
-            "labels": labels, "reason": reason, "trust": "user"})
+            "labels": labels, "reason": reason, "trust": "account"})
         reported.add(rk)
         n_np += 1
 
@@ -340,7 +341,7 @@ def _scan_issues(project, owner, repo, me, since, reported, lines):
                 project=key, meta={
                     "type": "bug_from_factory_work", "url": it.get("html_url"), "number": number,
                     "title": title, "factory_refs": refs, "opened_by": opened_by,
-                    "trust": "user" if by_user else "third_party"})
+                    "trust": "account" if by_user else "third_party"})
             reported.add(rk)
             n_bug += 1
     if n_np:

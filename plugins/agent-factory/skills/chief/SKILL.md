@@ -85,8 +85,8 @@ When a lead's report names debt it left alone, add one queue item per debt: `age
 
 ## Pull requests
 
-- When the user says they reviewed pull requests, or merged or changed the factory's work, run `agent-factory vcs sync`. It records what the project's version control settings allow: the user's commits on factory work, reverts and fixes, merges, closes, review comments and failed checks, and with level `all` their reviews and issues elsewhere in the repository. If it says learning is off for the project, tell the user once that `/agent-factory:setup` can turn it on, and don't ask again in this session.
-- When the user left comments on an open pull request, they sent it back: give `lead-eng` the pull request and tell it to address them.
+- When the user says they reviewed pull requests, or merged or changed the factory's work, run `agent-factory vcs sync`, with the Bash tool's timeout at 600000 ms. It records what the project's version control settings allow: the user's commits on factory work, reverts and fixes, merges, closes, review comments and failed checks, and with level `all` their reviews and issues elsewhere in the repository. If it says learning is off for the project, tell the user once that `/agent-factory:setup` can turn it on, and don't ask again in this session.
+- When the user left comments on an open pull request, they sent it back: run `agent-factory vcs sync` first, so any commits they pushed are recorded as theirs before `lead-eng` pushes again, then give `lead-eng` the pull request and tell it to address them.
 
 ## Reading a lead's report
 

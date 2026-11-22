@@ -16,7 +16,7 @@ import subprocess
 import time
 from pathlib import Path
 
-from . import events, factory_work
+from . import events, factory_work, projects
 
 REPORTED_CURSOR = "local:reported"
 DEFAULT_CURSOR = "local:default"
@@ -150,7 +150,8 @@ def _clip(text, n):
 
 # 1. user commits on handed-back branches that have no pull request ---------------------------------
 
-def _user_commits(root, key, default_name, default_refs, handbacks, hshas, lines):
+def _user_commits(root, key, default_name, default_refs, handbacks, hshas, lines, prs_covered=False):
+    """prs_covered: the factory-prs tier reads this project, so branches with a pull request are left to it."""
     reported = factory_work.get_cursor(key, REPORTED_CURSOR, {})
     reported = reported if isinstance(reported, dict) else {}
     new_reported = {}
@@ -164,7 +165,7 @@ def _user_commits(root, key, default_name, default_refs, handbacks, hshas, lines
         seen = [s for s in reported.get(branch, []) if isinstance(s, str)]
         new_reported[branch] = seen
         latest = hs[-1]
-        if latest.get("pr") or branch == default_name:
+        if (latest.get("pr") and prs_covered) or branch == default_name:
             continue
         if not _existing(root, [latest["sha"]]):
             continue
@@ -371,7 +372,8 @@ def sync(project: dict, fetch: bool = False):
         hshas = set(factory_work.handback_shas(key))
         found = 0
         if handbacks:
-            found += _user_commits(root, key, name, refs, handbacks, hshas, lines)
+            found += _user_commits(root, key, name, refs, handbacks, hshas, lines,
+                                   prs_covered=projects.vcs_allows(project, "factory-prs"))
         if refs:
             found += _post_merge(root, key, refs, hshas, int(time.time()), lines)
         elif not lines:
