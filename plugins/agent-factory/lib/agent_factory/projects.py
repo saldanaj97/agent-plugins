@@ -241,6 +241,66 @@ def project_for_repo_slug(slug: str):
 REPO_FOLDER = ".agent-factory"
 
 
+def _merge_signals(src_file: Path, dst_file: Path) -> None:
+    """Append src_file's events that dst_file lacks, in src_file's order, under the same
+    lock add_event takes, so an event recorded meanwhile is never lost. Lines that aren't
+    events with an id are copied as they are."""
+    import fcntl
+    import json
+
+    def eid(line):
+        try:
+            ev = json.loads(line)
+        except ValueError:
+            return None
+        return ev.get("id") if isinstance(ev, dict) else None
+
+    new = [l for l in src_file.read_text(encoding="utf-8", errors="surrogateescape").splitlines() if l.strip()]
+    dst_file.parent.mkdir(parents=True, exist_ok=True)
+    with open(dst_file, "a+", encoding="utf-8", errors="surrogateescape") as f:
+        fcntl.flock(f.fileno(), fcntl.LOCK_EX)
+        try:
+            f.seek(0)
+            have = {eid(l) for l in f.read().splitlines()} - {None}
+            add = [l for l in new if eid(l) is None or eid(l) not in have]
+            if add:
+                f.seek(0, os.SEEK_END)
+                f.write("".join(l + "\n" for l in add))
+                f.flush()
+                os.fsync(f.fileno())
+        finally:
+            fcntl.flock(f.fileno(), fcntl.LOCK_UN)
+    src_file.unlink()
+
+
+def _migrate_one(key: str, root: str) -> tuple:
+    """Move one project's 0.3.0 folder back. Returns (done, what happened)."""
+    import shutil
+
+    if not Path(root).is_dir():
+        return False, "repository not found; kept in projects.json until it is back"
+    src = Path(root) / REPO_FOLDER
+    if not src.is_dir():
+        return True, "nothing to move"
+    dst = paths.projects_dir() / key
+    for sub in ("lessons", "queue"):
+        (dst / sub).mkdir(parents=True, exist_ok=True)
+        if (src / sub).is_dir():
+            for f in sorted((src / sub).iterdir()):
+                if f.is_file() and not (dst / sub / f.name).exists():
+                    shutil.move(str(f), str(dst / sub / f.name))
+    if (src / "project.json").is_file() and not (dst / "project.json").exists():
+        shutil.move(str(src / "project.json"), str(dst / "project.json"))
+    if (src / "signals").is_dir():
+        for f in sorted((src / "signals").glob("*.jsonl")):
+            _merge_signals(f, paths.events_dir() / key / f.name)
+    left = sorted(str(p.relative_to(src)) for p in src.rglob("*") if p.is_file() and p.name != ".gitignore")
+    if left:
+        return False, "kept in the repository, not moved: " + ", ".join(left)
+    shutil.rmtree(src)
+    return True, "moved; repository folder removed"
+
+
 def migrate_repo_folders() -> list:
     """Move project data that version 0.3.0 kept inside repositories back to the data folder.
 
@@ -248,19 +308,19 @@ def migrate_repo_folders() -> list:
     signals/) and listed the repositories in <data dir>/projects.json. This moves each one to
     <data dir>/projects/<key>/ and its signals to <data dir>/events/<key>/, never overwriting a
     file that is already there. A repository folder is removed once nothing of the user's is
-    left in it; projects.json goes once every listed project is moved. Returns
-    (key, repo folder, what happened) for each project it found. Safe to run again."""
+    left in it; projects.json goes once every listed project is done, and stays while a
+    repository is missing or a file couldn't move, so a later session start tries again.
+    Returns (key, repo root, what happened) for each project. Safe to run again."""
     import json
-    import shutil
-
-    from .util import atomic_write
 
     reg_file = paths.data_dir() / "projects.json"
     if not reg_file.is_file():
         return []
     out, pending = [], False
     paths.ensure_layout()
-    with locked(paths.lock_file()):
+    with locked(paths.lock_file(), timeout=10) as got:
+        if not got:
+            return []
         # Read under the lock: another session may have finished the move meanwhile.
         try:
             reg = json.loads(reg_file.read_text(encoding="utf-8"))
@@ -269,60 +329,14 @@ def migrate_repo_folders() -> list:
         if not isinstance(reg, dict):
             return []
         for key, root in sorted(reg.items()):
-            if not isinstance(root, str) or not paths.KEY_RE.match(key or ""):
+            if not isinstance(root, str) or not os.path.isabs(root) or not paths.KEY_RE.match(key or ""):
                 continue
-            src = Path(root) / REPO_FOLDER
-            if not src.is_dir():
-                out.append((key, str(src), "nothing to move"))
-                continue
-            dst = paths.projects_dir() / key
-            kept = []
-            for sub in ("lessons", "queue"):
-                (dst / sub).mkdir(parents=True, exist_ok=True)
-                if (src / sub).is_dir():
-                    for f in sorted((src / sub).iterdir()):
-                        if f.is_file() and not (dst / sub / f.name).exists():
-                            shutil.move(str(f), str(dst / sub / f.name))
-                        elif f.is_file():
-                            kept.append(f"{sub}/{f.name}")
-            if (src / "project.json").is_file():
-                if not (dst / "project.json").exists():
-                    shutil.move(str(src / "project.json"), str(dst / "project.json"))
-                else:
-                    kept.append("project.json")
-            if (src / "signals").is_dir():
-                ev = paths.events_dir() / key
-                ev.mkdir(parents=True, exist_ok=True)
-                for f in sorted((src / "signals").glob("*.jsonl")):
-                    t = ev / f.name
-                    # Merge by event id, ordered by time. A line that isn't an event with an
-                    # id is kept as it is, never dropped.
-                    seen, lines = set(), []
-                    for part in ((t.read_text(encoding="utf-8") if t.exists() else ""), f.read_text(encoding="utf-8")):
-                        for line in part.splitlines():
-                            if not line.strip():
-                                continue
-                            try:
-                                ev_ = json.loads(line)
-                            except ValueError:
-                                ev_ = None
-                            eid = ev_.get("id") if isinstance(ev_, dict) else None
-                            if eid in seen:
-                                continue
-                            if eid:
-                                seen.add(eid)
-                            ts = ev_.get("ts") if isinstance(ev_, dict) else None
-                            lines.append((ts if isinstance(ts, str) else "", line))
-                    lines.sort(key=lambda x: x[0])
-                    atomic_write(t, "".join(l + "\n" for _, l in lines))
-                    f.unlink()
-            leftovers = [p for p in src.rglob("*") if p.is_file() and p.name != ".gitignore"]
-            if not leftovers:
-                shutil.rmtree(src)
-                out.append((key, str(src), "moved; repository folder removed"))
-            else:
-                pending = True
-                out.append((key, str(src), "moved; kept because these already exist in the data folder: " + ", ".join(kept or [str(p.relative_to(src)) for p in leftovers])))
+            try:
+                done, what = _migrate_one(key, root)
+            except Exception as e:  # one project's failure must not stop the others
+                done, what = False, f"failed: {e}"
+            pending = pending or not done
+            out.append((key, root, what))
         if not pending:
             reg_file.unlink(missing_ok=True)
     return out
