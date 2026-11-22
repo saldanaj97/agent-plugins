@@ -9,6 +9,8 @@ Every factory role:
 - may not merge a pull request (gh pr merge, gh api merge calls),
 - may not force-push,
 - may not run the CLI with --by-user, lesson accept, lesson forget or project remove,
+- may not change a project's version control learning settings (vcs.level, vcs.third_party),
+  through the CLI or by editing project.json: opting in is the user's decision,
 - may not edit, write, remove or move lesson files (the brain changes them through the CLI),
 - must end any GitHub comment, review or reply it posts with the marker line.
 Only lead-eng may git push or open a pull request.
@@ -79,6 +81,16 @@ class Lessons:
         if not os.path.isabs(path):
             path = os.path.join(cwd or os.getcwd(), path)
         return os.path.normpath(path)
+
+    def is_data_path(self, path, cwd):
+        """True for a path inside the data folder."""
+        full = self.expand(path, cwd)
+        cands = {full}
+        try:
+            cands.add(os.path.realpath(full))
+        except Exception:
+            pass
+        return any(c == r or c.startswith(r + os.sep) for c in cands for r in self.roots)
 
     def protected(self, path, cwd):
         """True for a path inside a lessons dir, or D, D/user, D/projects, D/projects/<k> (removing those removes lessons)."""
@@ -246,6 +258,8 @@ def check_bash(role, command, cwd, lessons):
             block("lesson accept and lesson forget are the user's decisions; ask the main session.")
         if re.search(r"\bproject\s+remove\b", command):
             block("removing a project is the user's decision; ask the main session.")
+        if re.search(r"\bproject\s+(set\s+(vcs\.|level=|third_party=)|init\b.*--vcs-)", command):
+            block("turning version control learning on or off is the user's decision; ask the main session.")
     if bash_touches_lessons(command, cwd, lessons):
         block(lesson_reason(role))
     if is_merge(command):
@@ -288,6 +302,8 @@ def main():
         path = tool_input.get("file_path") or tool_input.get("notebook_path")
         if isinstance(path, str) and lessons.protected(path, cwd):
             block(lesson_reason(role))
+        if isinstance(path, str) and os.path.basename(path) == "project.json" and lessons.is_data_path(path, cwd):
+            block("project settings, such as version control learning, are the user's decision; ask the main session.")
 
 
 if __name__ == "__main__":

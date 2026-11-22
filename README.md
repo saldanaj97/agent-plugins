@@ -81,7 +81,7 @@ To tell its commits from yours, the factory ends its own commit messages with an
 | `/agent-factory:brain` | Lists lessons; accept, edit or forget them |
 | `/agent-factory:learn` | Runs the brain now on pending signals |
 
-Only your own session can accept or forget a lesson on your word. A hook blocks factory roles from doing it, from editing lesson files, from force-pushing and from merging pull requests. Only lead-eng may push and open pull requests.
+Only your own session can accept or forget a lesson on your word. A hook blocks factory roles from doing it, from turning version control learning on or off, from editing lesson files, from force-pushing and from merging pull requests. Only lead-eng may push and open pull requests.
 
 Each implementer works in its own git worktree under `.claude/worktrees/`. At the start of each assignment, lead-eng runs `agent-factory worktrees clean`, which removes earlier implementers' worktrees once their work is merged. It touches only worktrees Claude Code created for subagents, never ones you made with `claude --worktree` or `git worktree add`. It skips any worktree that is locked or holds uncommitted files, never forces a removal and leaves branches alone.
 
