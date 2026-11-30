@@ -312,20 +312,61 @@ class FalsePositiveTest(GuardTestCase):
             with self.subTest(cmd=cmd):
                 self.assertAllowed(self.bash("worker-implementer", cmd))
 
-    # BUG: quoted text containing "gh pr merge" is blocked; the guard matches words inside quotes, not just the command.
-    @unittest.expectedFailure
     def test_echo_of_merge_command_in_quotes(self):
         self.assertAllowed(self.bash("worker-implementer", 'echo "gh pr merge"'))
 
-    # BUG: git log --grep='gh pr merge' is blocked for the same reason (read-only command, quoted pattern).
-    @unittest.expectedFailure
     def test_grep_pattern_naming_merge_command(self):
         self.assertAllowed(self.bash("worker-implementer", "git log --grep='gh pr merge'"))
 
-    # BUG: a commit message that quotes "git push -f" is blocked as a force push by lead-eng and workers alike.
-    @unittest.expectedFailure
     def test_commit_message_quoting_a_push_command(self):
-        self.assertAllowed(self.bash("worker-implementer", "git commit -m 'docs: explain git push -f and gh pr merge'"))
+        for role in ("worker-implementer", "lead-eng"):
+            with self.subTest(role=role):
+                self.assertAllowed(self.bash(role, "git commit -m 'docs: explain git push -f and gh pr merge'"))
+
+    def test_quoted_text_with_separators_in_inert_commands(self):
+        for cmd in ("git commit -m 'fix: stop; gh pr merge 3 no longer runs'",
+                    'echo "git push --force && gh pr create"',
+                    "cd repo && git commit -m 'docs: never git push -f'",
+                    "git log --grep='gh pr merge' --oneline && git status"):
+            with self.subTest(cmd=cmd):
+                self.assertAllowed(self.bash("worker-implementer", cmd))
+
+
+class QuotedTextBypassTest(GuardTestCase):
+    """Quoted text is ignored only where the shell can't run it; everything else stays blocked."""
+
+    def test_quoted_commands_that_run_stay_blocked(self):
+        d = str(self.lessons_dir())
+        cmds = (
+            'bash -c "gh pr merge 3"',
+            "sh -c 'git push -f'",
+            'eval "gh pr merge 3"',
+            'echo "gh pr merge 3" | sh',
+            "echo 'git push -f' > x.sh; sh x.sh",
+            'echo "$(gh pr merge 3)"',
+            'echo "`gh pr merge 3`"',
+            "echo $(echo 'gh pr merge 3')",
+            "git -c alias.x='!gh pr merge 3' x",
+            "git -C . commit -m 'gh pr merge 3'",
+            "echo \\' ; gh pr merge 3 ; echo \\'",
+            "echo $'\\'' ; gh pr merge 3 #'",
+            "echo #'\ngh pr merge 3 #'",
+            "cat <<EOF\necho '\nEOF\ngh pr merge 3; echo '",
+            "echo 'unterminated ; gh pr merge 3",
+            "xargs -I{} gh pr merge {} <<< '3'",
+            "FOO=1 echo 'x' ; gh pr merge 3",
+            "echo 'x' && git push --force",
+            f'echo x > "{d}/l.md"',
+            f"echo 'x' > '{d}/l.md'",
+        )
+        for cmd in cmds:
+            with self.subTest(cmd=cmd):
+                self.assertBlocked(self.bash("worker-implementer", cmd))
+
+    def test_quoted_push_by_lead_eng_still_force_checked(self):
+        for cmd in ('git push "-f"', "git push origin '+main'", 'sh -c "git push --force"'):
+            with self.subTest(cmd=cmd):
+                self.assertBlocked(self.bash("lead-eng", cmd))
 
 
 if __name__ == "__main__":

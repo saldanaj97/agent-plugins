@@ -155,6 +155,102 @@ def bash_touches_lessons(command, cwd, lessons):
     return False
 
 
+# ---------- quoted text in commands that only print, search or record it ----------
+
+# Commands that never run their arguments. The subcommand must come right after git:
+# global options such as -c alias.x='!cmd' or -c core.pager=cmd make git run text.
+INERT = {"echo", "grep", "egrep", "fgrep"}
+INERT_GIT = {"log", "commit"}
+
+
+class _Raw(Exception):
+    """The command uses shell syntax the masker doesn't model; check it as written."""
+
+
+def mask_quoted_text(command):
+    """Blank quoted text in segments led by an inert command, so `echo "gh pr merge"` reads as `echo ""`.
+
+    Everything else is returned byte for byte. Any construct where this simple lexer could
+    disagree with the shell returns the command unchanged, so the checks see it as before.
+    """
+    try:
+        return _mask(command)
+    except Exception:
+        return command
+
+
+def _mask(command):
+    if "<<" in command:
+        raise _Raw()
+    out = []
+    pieces, words = [], []  # current segment: (text, masked text or None); (word, had quotes)
+    state = {"word": "", "quoted": False, "redirect": False}
+
+    def end_word():
+        if state["word"]:
+            words.append((state["word"], state["quoted"]))
+        state["word"], state["quoted"] = "", False
+
+    def end_segment(piped):
+        end_word()
+        inert = bool(words) and not words[0][1] and not piped and not state["redirect"] and (
+            words[0][0] in INERT
+            or (words[0][0] == "git" and len(words) > 1 and not words[1][1] and words[1][0] in INERT_GIT)
+        )
+        out.extend(alt if inert and alt is not None else text for text, alt in pieces)
+        pieces.clear()
+        words.clear()
+        state["redirect"] = False
+
+    i, n = 0, len(command)
+    while i < n:
+        c = command[i]
+        if c == "'":
+            j = command.find("'", i + 1)
+            if j < 0:
+                raise _Raw()
+            span = command[i:j + 1]
+            pieces.append((span, "''"))
+            state["word"] += span
+            state["quoted"] = True
+            i = j + 1
+        elif c == '"':
+            j = command.find('"', i + 1)
+            if j < 0:
+                raise _Raw()
+            span = command[i:j + 1]
+            if "\\" in span:
+                raise _Raw()
+            # $( and backticks run inside double quotes; ${ can too (${x@P}). Leave those as written.
+            runs = "$(" in span or "`" in span or "${" in span
+            pieces.append((span, None if runs else '""'))
+            state["word"] += span
+            state["quoted"] = True
+            i = j + 1
+        elif c in "\\#()`" or (c == "$" and command[i + 1:i + 2] in ("'", '"')):
+            raise _Raw()
+        elif c in ";&|\n":
+            j = i
+            while j < n and command[j] in ";&|\n":
+                j += 1
+            sep = command[i:j]
+            end_segment(piped="|" in sep.replace("||", ""))
+            out.append(sep)
+            i = j
+        elif c in " \t":
+            end_word()
+            pieces.append((c, None))
+            i += 1
+        else:
+            if c in "<>":
+                state["redirect"] = True
+            pieces.append((c, None))
+            state["word"] += c
+            i += 1
+    end_segment(piped=False)
+    return "".join(out)
+
+
 def git_push_segments(command):
     pat = re.compile(r"\bgit\b(?:\s+(?:-C\s+\S+|-c\s+\S+|--[\w-]+(?:=\S+)?))*\s+push\b(.*)")
     out = []
@@ -263,15 +359,18 @@ def check_bash(role, command, cwd, lessons):
             block("turning version control learning on or off is the user's decision; ask the main session.")
     if bash_touches_lessons(command, cwd, lessons):
         block(lesson_reason(role))
-    if is_merge(command):
+    # Merge, push and PR checks skip quoted text that only gets printed, searched or recorded.
+    # The lesson, CLI and marker checks above and below need the quoted paths and bodies.
+    runnable = mask_quoted_text(command)
+    if is_merge(runnable):
         block("factory roles never merge pull requests; the user merges.")
-    pushes = git_push_segments(command)
+    pushes = git_push_segments(runnable)
     if any(is_force_push(rest) for rest in pushes):
         block("force-pushing and deleting remote branches are not allowed for factory roles.")
     if role not in PUSH_ROLES:
         if pushes:
             block("only lead-eng pushes; report your commits in your receipt instead.")
-        if is_pr_create(command):
+        if is_pr_create(runnable):
             block("only lead-eng opens pull requests; report back instead.")
     if posts_without_marker(command, cwd):
         block(
