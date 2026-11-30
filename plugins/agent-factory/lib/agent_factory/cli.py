@@ -255,6 +255,18 @@ def cmd_lesson(a):
             for l in ls:
                 _out(_lesson_line(l))
         return 0
+    if c == "export":
+        project = a.project or _cwd_key()
+        if project:
+            paths.check_key(project)
+        bullets = lessons.export_markdown(project)
+        if a.write:
+            lessons.write_export(a.write, bullets)
+            n = len(bullets.splitlines()) if bullets else 0
+            _out(f"wrote {n} lesson{'' if n == 1 else 's'} to {a.write}")
+        elif bullets:
+            _out(bullets)
+        return 0
     if c == "show":
         l = lessons.get_lesson(a.id)
         if a.json:
@@ -537,7 +549,7 @@ def build_parser():
     x.add_argument("--purge", action="store_true")
 
     lp = sub.add_parser("lesson", help="add, list and change lessons")
-    ls = lp.add_subparsers(dest="lcmd", metavar="<add|list|show|set|confirm|contradict|accept|forget|promote>")
+    ls = lp.add_subparsers(dest="lcmd", metavar="<add|list|show|export|set|confirm|contradict|accept|forget|promote>")
     ls.required = True
     x = ls.add_parser("add", help="add a lesson; prints its id")
     x.add_argument("--rule", required=True)
@@ -560,6 +572,9 @@ def build_parser():
     x = ls.add_parser("show")
     x.add_argument("id")
     x.add_argument("--json", action="store_true")
+    x = ls.add_parser("export", help="print active lessons as Markdown bullets for an AGENTS.md Standing rules section")
+    x.add_argument("--project", help="a project key instead of the cwd's project")
+    x.add_argument("--write", metavar="PATH", help="put the bullets between the agent-factory markers in this file")
     x = ls.add_parser("set")
     x.add_argument("id")
     x.add_argument("--status", choices=lessons.STATUSES)
