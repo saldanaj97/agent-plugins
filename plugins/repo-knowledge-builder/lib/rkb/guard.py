@@ -10,6 +10,7 @@ This is best effort: an agent that runs shell as the user can always find anothe
 write a file. It stops the gate from being bypassed by accident or through the normal tools.
 """
 
+import json
 import os
 import re
 
@@ -75,7 +76,28 @@ def _git_read(argv):
 
 
 def _plugin_lines(text):
-    return sorted(line.strip() for line in (text or "").splitlines() if config.PLUGIN_NAME in line)
+    """The settings entries that name this plugin: (key path, value) pairs from the JSON, or the
+    raw lines when it doesn't parse."""
+    try:
+        data = json.loads(text or "{}")
+    except ValueError:
+        return sorted(line.strip() for line in (text or "").splitlines() if config.PLUGIN_NAME in line)
+    found = []
+
+    def walk(node, path):
+        if isinstance(node, dict):
+            for k, v in node.items():
+                if config.PLUGIN_NAME in str(k):
+                    found.append((path + "/" + str(k), json.dumps(v, sort_keys=True)))
+                walk(v, path + "/" + str(k))
+        elif isinstance(node, list):
+            for i, v in enumerate(node):
+                walk(v, f"{path}[{i}]")
+        elif config.PLUGIN_NAME in str(node):
+            found.append((path, str(node)))
+
+    walk(data, "")
+    return sorted(found)
 
 
 def _touches_plugin_entry(path, tool_name, tool_input):
