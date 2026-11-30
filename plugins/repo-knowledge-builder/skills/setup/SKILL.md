@@ -17,11 +17,14 @@ description: Turn the PR quiz gate on for a repo, or change its settings — ans
    - `skip.never`: paths that always need a quiz, such as product content kept in Markdown.
    - `skip.trivial_max_lines`: skip PRs this small. 0 turns it off.
    - `protected_branches`: the branches `git-push-protected` guards.
-   - `records.notion_project`: a Notion page URL to link records to.
 5. If `git-push-protected` is on, run `rkb install-git-hook`. That gates pushes from any tool, Codex and Cursor included. If the repo uses `core.hooksPath` (husky), add the line it prints to the existing pre-push hook.
 6. Tell the user to commit the config through a normal PR. Until it is on the base branch, the gate reads it from the working tree. After that, changes take effect only once merged, so an agent can't loosen the gate in a branch.
 
 Settings for the user rather than the repo are plugin options, set in `/plugin`:
 - `default_enabled`: turns the gate on in repos with no config file.
 - `records_dir`: where records are kept.
-- `notion_data_source`: also files records in Notion.
+
+Notion filing is set in a personal file, `~/.config/repo-knowledge-builder/notion.json`:
+- To turn it on, run `rkb notion enable --data-source <quiz records collection://…> --projects-data-source <projects collection://…>`.
+- `rkb notion` shows the settings and this repo's project hub.
+- `rkb notion set-project <hub url>` saves this repo's hub. The quiz skill fills it in automatically the first time it files a round.

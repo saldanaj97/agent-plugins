@@ -80,6 +80,76 @@ def records_dir():
     return os.path.expanduser(user_option("records_dir")) or os.path.join(data_dir(), "records")
 
 
+def config_dir():
+    d = os.environ.get("RKB_CONFIG_DIR")
+    if not d:
+        base = os.environ.get("XDG_CONFIG_HOME") or os.path.join(os.path.expanduser("~"), ".config")
+        d = os.path.join(base, PLUGIN_NAME)
+    return d
+
+
+def notion_path():
+    return os.path.join(config_dir(), "notion.json")
+
+
+NOTION_DEFAULTS = {"enabled": False, "data_source": "", "projects_data_source": "",
+                   "projects_match_property": "Repo", "projects": {}}
+
+
+def notion_file():
+    """The personal Notion settings file (agents may read and edit it), merged with defaults."""
+    try:
+        with open(notion_path(), encoding="utf-8") as f:
+            raw = json.load(f)
+    except (OSError, ValueError):
+        raw = {}
+    if not isinstance(raw, dict):
+        raw = {}
+    out = _merge(NOTION_DEFAULTS, {k: v for k, v in raw.items() if k in NOTION_DEFAULTS})
+    if not isinstance(out.get("projects"), dict):
+        out["projects"] = {}
+    return out
+
+
+def save_notion_file(data):
+    os.makedirs(config_dir(), exist_ok=True)
+    tmp = notion_path() + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(data, f, indent=2, sort_keys=True)
+        f.write("\n")
+    os.replace(tmp, notion_path())
+
+
+def notion_settings(root=None, rc=None):
+    """Effective Notion filing settings, or None when Notion is off.
+
+    The data source comes from the plugin option `notion_data_source` when set, else from the
+    settings file when it is enabled. The project hub comes from the repo config
+    (records.notion_project), else the file's `projects` map, keyed by the repo's remote slug
+    (owner/name) or its name.
+    """
+    f = notion_file()
+    ds = user_option("notion_data_source") or (f["data_source"] if f["enabled"] else "")
+    if not ds:
+        return None
+    out = {"data_source": ds, "projects_data_source": f["projects_data_source"],
+           "projects_match_property": f["projects_match_property"], "project": "", "keys": []}
+    if root:
+        from . import gitx
+        origin = gitx.git(root, "remote", "get-url", "origin")
+        slug = gitx.slug(origin) if origin else None
+        keys = [k for k in (slug, gitx.repo_name(root)) if k]
+        out["keys"] = keys
+        out["repo_url"] = f"https://github.com/{slug}" if slug else ""
+        project = ""
+        if rc is not None and rc.cfg:
+            project = (rc.cfg.get("records") or {}).get("notion_project") or ""
+        for k in keys:
+            project = project or f["projects"].get(k, "")
+        out["project"] = project
+    return out
+
+
 def default_enabled():
     return _truthy(user_option("default_enabled"))
 

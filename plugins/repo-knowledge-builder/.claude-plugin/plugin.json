@@ -22,7 +22,7 @@
     "notion_data_source": {
       "type": "string",
       "title": "Notion data source (optional)",
-      "description": "A Notion data source URL or collection:// ID. When set, the agent also files each quiz round there (one row per PR) through your Notion MCP server.",
+      "description": "Optional override. Normally Notion filing is set in ~/.config/repo-knowledge-builder/notion.json (rkb notion enable). When set, the agent files each quiz round in this data source (one row per PR) through your Notion MCP server.",
       "required": false
     }
   }

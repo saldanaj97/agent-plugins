@@ -31,8 +31,7 @@ The gate does nothing in a repo without that file, unless you turn on the `defau
   "triggers": ["gh-pr-merge", "gh-stack-merge"],
   "protected_branches": ["main", "master"],
   "quiz": {"answer_mode": "choices", "questions": 5, "pass_mark": 4, "require_answer_log": true},
-  "skip": {"classes": ["docs", "agents", "tests", "ci"], "globs": [], "never": [], "trivial_max_lines": 0},
-  "records": {"notion_project": ""}
+  "skip": {"classes": ["docs", "agents", "tests", "ci"], "globs": [], "never": [], "trivial_max_lines": 0}
 }
 ```
 
@@ -47,7 +46,6 @@ Every key is optional. The values above are the defaults.
 | `skip.globs` | Extra paths that can be skipped. |
 | `skip.never` | Paths that always need a quiz, such as product content kept in Markdown. |
 | `skip.trivial_max_lines` | Skip PRs with at most this many changed lines. 0 turns it off. |
-| `records.notion_project` | A Notion page that each record's row links to, when the Notion option is set. |
 
 Once the config file is on the base branch (origin's default branch), the gate reads it from there. So an agent can't loosen the gate in a working tree. A change takes effect only after it merges, and a PR that changes the config always needs a quiz.
 
@@ -55,7 +53,25 @@ Once the config file is on the base branch (origin's default branch), the gate r
 
 - `default_enabled`: gates repos that have no config file, using the default settings.
 - `records_dir`: where records are kept. The default is `~/.local/share/repo-knowledge-builder/records`.
-- `notion_data_source`: also files each round in a Notion data source, one row per PR, through your Notion MCP server.
+- `notion_data_source`: an override for the Notion data source in the settings file below.
+
+### Notion filing (optional, per user)
+
+Notion settings live in a personal file, `~/.config/repo-knowledge-builder/notion.json`. It stays out of your repos, and agents may read and edit it:
+
+```json
+{
+  "enabled": true,
+  "data_source": "collection://<quiz records database>",
+  "projects_data_source": "collection://<projects database>",
+  "projects_match_property": "Repo",
+  "projects": {"owner/repo": "https://www.notion.so/<project hub page>"}
+}
+```
+
+- `rkb notion enable --data-source … --projects-data-source …` turns filing on.
+- `rkb notion` shows the settings and the current repo's project hub.
+- When a repo has no hub on file, the quiz skill looks it up. It queries the projects database for the row whose `Repo` property is the repo's GitHub URL, then saves the hub with `rkb notion set-project <url>`, so later rounds skip the lookup.
 
 ## Day to day
 

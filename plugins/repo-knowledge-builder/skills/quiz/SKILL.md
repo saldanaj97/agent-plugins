@@ -87,4 +87,4 @@ If the round didn't pass, offer a retake. A retake starts again from step 1 and 
 
 ## 6. Notion (only when `rkb record` prints a Notion line)
 
-File the round in Notion as `references/notion.md` describes. If Notion fails, tell the user. The local record `rkb` printed is already saved.
+File the round in Notion as `references/notion.md` describes. If `rkb` says the repo has no project hub on file, look it up first and save it with `rkb notion set-project` (the reference explains how). If Notion fails, tell the user. The local record `rkb` printed is already saved.

@@ -148,12 +148,26 @@ def cmd_prepare(a):
 
 # ---- record --------------------------------------------------------------------------------
 
-def _notion_hint(rec, mpath):
-    ds = config.user_option("notion_data_source")
-    if not ds:
+def _notion_hint(root, rc, mpath):
+    n = config.notion_settings(root, rc)
+    if not n:
         return []
-    return ["", f"Notion: file this round in the Notion data source {ds}, following the quiz skill's "
-            f"references/notion.md. Record to copy from: {mpath}"]
+    out = ["", f"Notion: file this round in the Notion data source {n['data_source']}, following the quiz "
+           f"skill's references/notion.md. Record to copy from: {mpath}"]
+    if n["project"]:
+        out.append(f"Notion project hub for this repo: {n['project']}")
+    else:
+        out.append(f"Notion project hub: none on file for {' / '.join(n['keys']) or 'this repo'}. " + _hub_lookup_hint(n))
+    return out
+
+
+def _hub_lookup_hint(n):
+    if n["projects_data_source"] and n.get("repo_url"):
+        return (f"Look it up: query {n['projects_data_source']} for the row whose "
+                f"{n['projects_match_property']} is {n['repo_url']}, then save it with "
+                "`rkb notion set-project <hub url>` so later rounds find it.")
+    return ("Find the repo's project page in Notion, then save it with `rkb notion set-project <hub url>`, "
+            "or leave Project empty.")
 
 
 def cmd_record(a):
@@ -203,7 +217,7 @@ def cmd_record(a):
             if passed else f" — not passed (pass mark {q['pass_mark']}/{q['questions']}). Offer a retake with fresh questions.")]
     for item in qs:
         out.append(f"  Q{item['n']}: {item['grade']}" + ("" if item["grade"] == "correct" else f" — right answer: {item['correct']}"))
-    out += [f"Record: {mpath}"] + _notion_hint(rec, mpath)
+    out += [f"Record: {mpath}"] + _notion_hint(root, rc, mpath)
     print("\n".join(out))
     return 0
 
@@ -304,8 +318,11 @@ def cmd_status(a):
             n = 0
         print(f"Passes and bypasses stored: {n} ({st.dir})")
     print(f"Records: {config.records_dir()}")
-    if config.user_option("notion_data_source"):
-        print(f"Notion data source: {config.user_option('notion_data_source')}")
+    n = config.notion_settings(root, rc if rc.enabled else None)
+    if n:
+        print(f"Notion: on — data source {n['data_source']}; project hub {n['project'] or 'not on file (rkb notion)'}")
+    else:
+        print(f"Notion: off ({config.notion_path()} not enabled, no notion_data_source option)")
     return 0
 
 
@@ -469,6 +486,53 @@ def cmd_git_pre_push(a):
     return 0
 
 
+def cmd_notion(a):
+    f = config.notion_file()
+    if a.action == "set-project":
+        if not a.value:
+            return _die("Usage: rkb notion set-project <hub url> [--repo owner/name]")
+        key = a.repo
+        if not key:
+            root = _root(a.repo_dir)
+            origin = gitx.git(root, "remote", "get-url", "origin")
+            key = gitx.slug(origin) if origin else gitx.repo_name(root)
+        f["projects"][key] = a.value
+        config.save_notion_file(f)
+        print(f"Saved Notion project hub for {key}: {a.value} ({config.notion_path()})")
+        return 0
+    if a.action in ("enable", "disable"):
+        if a.action == "enable":
+            if a.data_source:
+                f["data_source"] = a.data_source
+            if a.projects_data_source:
+                f["projects_data_source"] = a.projects_data_source
+            if not f["data_source"]:
+                return _die("Give the quiz records data source: rkb notion enable --data-source collection://...")
+        f["enabled"] = a.action == "enable"
+        config.save_notion_file(f)
+        print(f"Notion filing {'on' if f['enabled'] else 'off'} ({config.notion_path()}).")
+        return 0
+    root = gitx.toplevel(a.repo_dir or os.getcwd())
+    rc = None
+    if root:
+        try:
+            rc = config.load(root)
+        except config.ConfigError:
+            rc = None
+    n = config.notion_settings(root, rc if rc and rc.enabled else None)
+    print(f"Settings file: {config.notion_path()}")
+    print(json.dumps(f, indent=2, sort_keys=True))
+    if not n:
+        print("\nNotion filing: off")
+        return 0
+    print(f"\nNotion filing: on — data source {n['data_source']}")
+    if root:
+        print(f"This repo ({' / '.join(n['keys'])}): project hub {n['project'] or 'none on file'}")
+        if not n["project"]:
+            print(_hub_lookup_hint(n))
+    return 0
+
+
 def cmd_check(a):
     words = a.command[1:] if a.command[:1] == ["--"] else a.command
     cmd = " ".join(words)
@@ -521,6 +585,14 @@ def main(argv=None):
     s.add_argument("remote", nargs="?")
     s.add_argument("url", nargs="?")
     s.set_defaults(fn=cmd_git_pre_push)
+    s = sub.add_parser("notion")
+    s.add_argument("action", nargs="?", default="show", choices=["show", "set-project", "enable", "disable"])
+    s.add_argument("value", nargs="?")
+    s.add_argument("--repo", help="owner/name key for set-project (default: this repo's origin)")
+    s.add_argument("--data-source")
+    s.add_argument("--projects-data-source")
+    s.add_argument("-C", "--repo-dir")
+    s.set_defaults(fn=cmd_notion)
     s = sub.add_parser("check")
     s.add_argument("command", nargs=argparse.REMAINDER)
     s.set_defaults(fn=cmd_check)

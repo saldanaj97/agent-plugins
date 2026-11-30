@@ -72,6 +72,7 @@ class Scratch(unittest.TestCase):
         self.env = {k: v for k, v in os.environ.items()
                     if not k.startswith(("CLAUDE_PLUGIN_OPTION_", "RKB_", "GH_", "XDG_DATA_HOME"))}
         self.env.update({"PATH": f"{fakebin}{os.pathsep}{os.environ['PATH']}", "RKB_DATA_DIR": str(self.data),
+                         "RKB_CONFIG_DIR": str(self.tmp / "config"),
                          "FAKE_GH_DIR": str(self.ghdir), "GIT_CONFIG_NOSYSTEM": "1",
                          "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t",
                          "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@t"})

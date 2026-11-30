@@ -59,6 +59,33 @@ class Rounds(Scratch):
         code, out = self.rkb(self.wt, "record", "--round-file", str(rf), env={"RKB_NOTION_DATA_SOURCE": "collection://abc"})
         self.assertIn("Notion: file this round in the Notion data source collection://abc", out)
 
+    def test_notion_file_supplies_data_source_and_hub_lookup(self):
+        code, out = self.rkb(self.wt, "notion", "enable", "--data-source", "collection://quiz",
+                             "--projects-data-source", "collection://projects")
+        self.assertEqual(code, 0, out)
+        self.rkb(self.wt, "prepare", "42")
+        self.answer({"H1?": "B", "H2?": "B", "H3?": "B"})
+        rf = self.write_json("round.json", {"sha": self.sha, "questions": [q("H1?"), q("H2?"), q("H3?")]})
+        code, out = self.rkb(self.wt, "record", "--round-file", str(rf))
+        self.assertIn("Notion data source collection://quiz", out)
+        self.assertIn("query collection://projects for the row whose Repo is https://github.com/acme/widget", out)
+        code, out = self.rkb(self.wt, "notion", "set-project", "https://notion.example/hub")
+        self.assertIn("acme/widget", out)
+        cfg = json.loads((self.tmp / "config" / "notion.json").read_text())
+        self.assertEqual(cfg["projects"]["acme/widget"], "https://notion.example/hub")
+        code, out = self.rkb(self.wt, "notion")
+        self.assertIn("project hub https://notion.example/hub", out)
+        code, out = self.rkb(self.wt, "status")
+        self.assertIn("Notion: on", out)
+        self.rkb(self.wt, "notion", "disable")
+        code, out = self.rkb(self.wt, "notion")
+        self.assertIn("Notion filing: off", out)
+
+    def test_agent_may_edit_notion_settings(self):
+        path = self.tmp / "config" / "notion.json"
+        self.assertEqual(self.tool_hook("Write", {"file_path": str(path), "content": "{}"})[0], ALLOW)
+        self.assertEqual(self.hook(self.wt, "rkb notion set-project https://x")[0], ALLOW)
+
     def test_failing_round_keeps_the_gate_closed_and_retake_needs_fresh_questions(self):
         code, out = self.round([q("Q one?"), q("Q two?"), q("Q three?")], ["A", IDK, "B"])
         self.assertEqual(code, 0, out)
