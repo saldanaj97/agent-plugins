@@ -83,3 +83,17 @@ def done_item(project, qid):
         meta["status"] = "done"
         write_doc(p, meta, body)
     return _load(p)
+
+
+def age_label(created, now=None) -> str:
+    """How long ago an item was created, as 45m, 5h or 8d; "?" when the date can't be read."""
+    try:
+        t = datetime.datetime.strptime(str(created), "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=datetime.timezone.utc)
+    except ValueError:
+        return "?"
+    secs = int(((now or datetime.datetime.now(datetime.timezone.utc)) - t).total_seconds())
+    if secs < 3600:
+        return f"{max(secs, 0) // 60}m"
+    if secs < 86400:
+        return f"{secs // 3600}h"
+    return f"{secs // 86400}d"
