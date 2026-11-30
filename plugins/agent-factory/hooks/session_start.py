@@ -4,7 +4,7 @@
 Resolves the data dir, makes the pointer file record the data_dir option so the CLI
 finds it outside hooks, exports AGENT_FACTORY_DATA and AGENT_FACTORY_BIN through
 CLAUDE_ENV_FILE, and, when the cwd's project is registered, adds the status line and
-a brain nudge.
+the lessons that apply to the session, and a brain nudge.
 """
 import sys
 
@@ -83,7 +83,15 @@ def main():
     key = registered_project(api, data.get("cwd") or os.getcwd())
     if not key:
         return
-    parts = [api.status_line(key, mark_seen=True) or "", nudge(api, key)]
+    line = api.status_line(key, mark_seen=True) or ""
+    lessons = ""
+    try:
+        # Lessons for this session, plus the state the refresh hook compares later prompts with.
+        session = data.get("session_id")
+        lessons = api.session_context_text(key, session if isinstance(session, str) else None, line)
+    except Exception:
+        pass
+    parts = [line, lessons, nudge(api, key)]
     emit_context("SessionStart", "\n".join(p for p in parts if p))
 
 

@@ -49,7 +49,7 @@ Each worker ends with a receipt: what it completed, what it changed, how it veri
 
 ## How it learns
 
-Hooks record signals as you work: your prompts, rules you state ("always...", "never...", "from now on..."), each role's final report, tool calls that were denied (by auto mode, or reported by the role that was denied), and the outcome of tracked pull requests. No hook reports a "No" at a permission prompt, so each role names the calls that were denied in its report. Saying the rule out loud ("always ask before pushing") is still the surest way to teach it. The brain agent reads these signals and writes lessons: one-line rules with a reason. When a role starts, the lessons that apply to it and to the current project are added to its context.
+Hooks record signals as you work: your prompts, rules you state ("always...", "never...", "from now on..."), each role's final report, tool calls that were denied (by auto mode, or reported by the role that was denied), and the outcome of tracked pull requests. No hook reports a "No" at a permission prompt, so each role names the calls that were denied in its report. Saying the rule out loud ("always ask before pushing") is still the surest way to teach it. The brain agent reads these signals and writes lessons: one-line rules with a reason. When a role starts, the lessons that apply to it and to the current project are added to its context. Your own session gets every active and trial lesson at session start, and a note on any prompt after a lesson changes.
 
 Lessons have a trust level:
 
@@ -156,6 +156,7 @@ The plugin puts `agent-factory` on the Bash tool's PATH, so roles and your sessi
 | `project init\|show\|list\|set\|remove` | Registers this project, shows it, lists all projects, changes a field, unregisters it (`--purge` also deletes its data) |
 | `status` | One line of what is new since you last looked |
 | `lesson list\|show` | This project's lessons and your lessons for all projects |
+| `lesson export [--write <file>]` | Prints active lessons as Markdown bullets; `--write` puts them between `<!-- agent-factory:lessons start -->` and `end` markers under `## Standing rules` in the file, leaving the rest of it alone |
 | `lesson add\|set\|accept\|forget\|promote` | Changes lessons. `accept`, `forget` and making a lesson active need your own session |
 | `context --role <role>` | The lesson text a role receives when it starts |
 | `queue list\|show\|add\|done` | The review queue |
