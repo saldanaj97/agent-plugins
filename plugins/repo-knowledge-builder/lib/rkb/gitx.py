@@ -27,9 +27,16 @@ def git(cwd, *args, timeout=15):
 
 
 def toplevel(path):
-    if not path or not os.path.isdir(path):
+    """The checkout containing path, or its nearest existing ancestor (a dir made later in the command)."""
+    if not path:
         return None
-    return git(path, "rev-parse", "--show-toplevel")
+    p = os.path.abspath(os.path.expanduser(path))
+    while not os.path.isdir(p):
+        parent = os.path.dirname(p)
+        if parent == p:
+            return None
+        p = parent
+    return git(p, "rev-parse", "--show-toplevel")
 
 
 def common_dir(root):

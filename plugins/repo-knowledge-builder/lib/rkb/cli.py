@@ -89,10 +89,14 @@ def cmd_prepare(a):
         return _die(f"The PR quiz is not enabled for {root} ({rc.source}).")
     t = _target(root, a.target, a.base)
     repo = gitx.repo_name(root)
-    rec = records.load(repo, t.pr, t.branch)
+    rec = records.load(repo, t.pr, t.branch, t.sha)
     st = store.RepoStore(root)
+    started = time.time()
+    old = store._read_json(os.path.join(st.dir, "pending", f"{t.sha}.json"))
+    if old and started - old.get("at_epoch", 0) < 24 * 3600:
+        started = old["at_epoch"]  # a repeated prepare keeps answers already given this round
     pending = {"sha": t.sha, "pr": t.pr, "branch": t.branch, "url": t.url, "title": t.title,
-               "base": t.base, "repo": repo, "at_epoch": time.time(), "round": len(rec["rounds"]) + 1}
+               "base": t.base, "repo": repo, "at_epoch": started, "round": len(rec["rounds"]) + 1}
     store._write_json(os.path.join(st.dir, "pending", f"{t.sha}.json"), pending)
     q = rc["quiz"]
     local = gitx.rev(root, t.sha) is not None
@@ -155,7 +159,7 @@ def cmd_record(a):
     if not gitx.SHA_RE.match(sha) or not pending:
         return _die(f"No prepared round for commit '{sha}'. Run `rkb prepare <PR|sha>` first and use the full "
                     "sha it prints.")
-    rec = records.load(pending["repo"], pending.get("pr"), pending.get("branch"))
+    rec = records.load(pending["repo"], pending.get("pr"), pending.get("branch"), sha)
     prev = {records._norm(p) for p in records.previous_questions(rec)}
     for q in rf.get("questions") or []:
         if isinstance(q, dict) and records._norm(q.get("question")) in prev:
@@ -211,7 +215,7 @@ def cmd_bypass(a):
     repo = gitx.repo_name(root)
     for t in targets:
         st.write_pass(t.sha, "bypass", pr=t.pr, reason=a.reason or "")
-        rec = records.load(repo, t.pr, t.branch)
+        rec = records.load(repo, t.pr, t.branch, t.sha)
         if t.url:
             rec["url"] = t.url
         if t.title:
@@ -357,7 +361,7 @@ def cmd_init(a):
     if os.path.exists(path) and not a.force:
         return _die(f"{path} already exists (use --force to overwrite).")
     cfg = {"enabled": True, "triggers": a.triggers or config.DEFAULTS["triggers"],
-           "quiz": {"answer_mode": a.answer_mode, "questions": a.questions, "pass_mark": a.pass_mark or a.questions}}
+           "quiz": {"answer_mode": a.answer_mode, "questions": a.questions, "pass_mark": a.pass_mark or min(config.DEFAULTS["quiz"]["pass_mark"], a.questions)}}
     config.validate(config._merge(config.DEFAULTS, cfg))
     os.makedirs(os.path.dirname(path), exist_ok=True)
     with open(path, "w", encoding="utf-8") as f:
@@ -415,6 +419,11 @@ def cmd_git_pre_push(a):
     if not rc.enabled or "git-push-protected" not in rc["triggers"]:
         sys.stdin.read()
         return 0
+    # Only pushes to the repo itself (origin) are gated, not pushes to a fork's main.
+    origin_url = gitx.git(root, "remote", "get-url", "origin")
+    if origin_url and a.remote != "origin" and gitx.slug(a.url or "") != gitx.slug(origin_url):
+        sys.stdin.read()
+        return 0
     targets = []
     for line in sys.stdin.read().splitlines():
         parts = line.split()
@@ -432,7 +441,7 @@ def cmd_git_pre_push(a):
             base = gitx.default_base_ref(root)
             files = gitx.changed_files(root, base, lsha) if base else None
             lines = gitx.changed_lines(root, base, lsha) if base else None
-        targets.append(gate.Target(sha=lsha, what=f"push to {branch}", branch=branch, base=base,
+        targets.append(gate.Target(sha=lsha, what=f"push to {branch}", branch=None, base=base,
                                    files=files, lines=lines))
     if not targets:
         return 0

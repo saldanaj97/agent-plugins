@@ -127,6 +127,9 @@ def parse(text, where):
         raise ConfigError(f"{where}: invalid JSON ({e})")
     if not isinstance(raw, dict):
         raise ConfigError(f"{where}: must be a JSON object")
+    for k in ("quiz", "skip", "records"):
+        if k in raw and not isinstance(raw[k], dict):
+            raise ConfigError(f"{where}: {k} must be an object")
     try:
         return validate(_merge(DEFAULTS, raw))
     except ConfigError as e:

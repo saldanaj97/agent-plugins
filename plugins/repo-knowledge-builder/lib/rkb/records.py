@@ -19,15 +19,22 @@ def _safe(name):
     return re.sub(r"[^A-Za-z0-9._-]+", "-", name or "unknown").strip("-") or "unknown"
 
 
-def paths(repo, pr=None, branch=None):
+def paths(repo, pr=None, branch=None, sha=None):
+    """pr-<n>, else branch-<name>, else commit-<sha12>."""
     d = os.path.join(config.records_dir(), _safe(repo))
-    stem = f"pr-{pr}" if pr else f"branch-{_safe(branch)}"
+    if pr:
+        stem = f"pr-{pr}"
+    elif branch:
+        stem = f"branch-{_safe(branch)}"
+    else:
+        stem = f"commit-{(sha or 'unknown')[:12]}"
     return os.path.join(d, stem + ".json"), os.path.join(d, stem + ".md")
 
 
-def load(repo, pr=None, branch=None):
-    """The PR's record, adopting a branch record made before the PR existed."""
-    jpath, _ = paths(repo, pr, branch)
+def load(repo, pr=None, branch=None, sha=None):
+    """The PR's record. A branch record made before the PR existed is adopted; its files are
+    removed only when the adopted record is saved."""
+    jpath, _ = paths(repo, pr, branch, sha)
     rec = store._read_json(jpath)
     if rec:
         return rec
@@ -35,21 +42,24 @@ def load(repo, pr=None, branch=None):
         bj, bm = paths(repo, None, branch)
         rec = store._read_json(bj)
         if rec:
-            for p in (bj, bm):
-                try:
-                    os.remove(p)
-                except OSError:
-                    pass
             rec["pr"] = pr
+            rec["_adopted"] = [bj, bm]
             return rec
-    return {"repo": repo, "pr": pr, "branch": branch, "url": None, "title": None, "rounds": []}
+    return {"repo": repo, "pr": pr, "branch": branch, "sha": sha, "url": None, "title": None, "rounds": []}
 
 
 def save(rec):
-    jpath, mpath = paths(rec["repo"], rec.get("pr"), rec.get("branch"))
+    adopted = rec.pop("_adopted", [])
+    jpath, mpath = paths(rec["repo"], rec.get("pr"), rec.get("branch"), rec.get("sha"))
     store._write_json(jpath, rec)
     with open(mpath, "w", encoding="utf-8") as f:
         f.write(render(rec))
+    for p in adopted:
+        if p not in (jpath, mpath):
+            try:
+                os.remove(p)
+            except OSError:
+                pass
     return jpath, mpath
 
 
@@ -181,7 +191,7 @@ def grade_round(rf, quiz_cfg, entries):
                     "quiz question through AskUserQuestion (header 'Quiz N') and copy the question text exactly "
                     "into the round file.")
             answer = q.get("answer")
-        if _norm(answer) == "stop":
+        if _norm(answer) == "stop" or _norm(answer).startswith("stop the quiz"):
             stopped = True
             break
         item = {"n": i, "question": q["question"], "answer": answer, "topic": q.get("topic"),

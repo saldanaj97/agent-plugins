@@ -118,6 +118,34 @@ class Rounds(Scratch):
         self.assertEqual([r["kind"] for r in rec["rounds"]], ["bypass", "bypass"])
         self.assertFalse((self.data / "records" / "widget" / "branch-nopr.json").exists())
 
+    def test_free_text_stop_option_stops_the_round(self):
+        self.enable({"quiz": {"answer_mode": "free_text", "questions": 2, "pass_mark": 1}}, on_base=True)
+        code, out = self.round([q("T1?", grade="correct"), q("T2?", grade="correct")],
+                               ["right", "Stop the quiz (no pass this round)"])
+        self.assertIn("stopped", out)
+        self.assertEqual(self.hook(self.wt, "gh pr merge 42")[0], BLOCK)
+
+    def test_repeated_prepare_keeps_answers_already_given(self):
+        self.rkb(self.wt, "prepare", "42")
+        self.answer({"P1?": "B", "P2?": "B", "P3?": "B"})
+        code, out = self.rkb(self.wt, "prepare", "42")
+        rf = self.write_json("round.json", {"sha": self.sha, "questions": [q("P1?"), q("P2?"), q("P3?")]})
+        code, out = self.rkb(self.wt, "record", "--round-file", str(rf))
+        self.assertEqual(code, 0, out)
+        self.assertIn("PASSED", out)
+
+    def test_prepare_does_not_destroy_a_branch_record(self):
+        wt, sha = self.branch("pre", ["lib.py"])
+        self.rkb(wt, "bypass", "HEAD")
+        self.fake_pr(sha, ["lib.py"], number=60, branch="pre", current=True)
+        self.rkb(wt, "prepare", "60")
+        self.assertTrue((self.data / "records" / "widget" / "branch-pre.json").exists())
+
+    def test_sha_targets_get_their_own_record(self):
+        self.rkb(self.main, "bypass", "origin/main", str(self.main))
+        head = git(self.main, "rev-parse", "origin/main")
+        self.assertTrue((self.data / "records" / "widget" / f"commit-{head[:12]}.md").exists())
+
 
 class Bypass(Scratch):
     def test_bare_bypass_uses_the_last_block(self):
@@ -168,6 +196,9 @@ class StatsAndStatus(Scratch):
         self.assertEqual(code, 0, out)
         cfg = json.loads((self.main / ".claude" / "repo-knowledge-builder.json").read_text())
         self.assertEqual(cfg["quiz"], {"answer_mode": "free_text", "questions": 4, "pass_mark": 3})
+        code, out = self.rkb(self.main, "init", "--force")
+        cfg = json.loads((self.main / ".claude" / "repo-knowledge-builder.json").read_text())
+        self.assertEqual(cfg["quiz"]["pass_mark"], 4)
 
 
 class GitHook(Scratch):
@@ -193,6 +224,18 @@ class GitHook(Scratch):
         self.rkb(self.main, "install-git-hook")
         wt, _ = self.branch("d1", ["docs/x.md"])
         self.assertEqual(self.push(wt, "HEAD:main").returncode, 0)
+
+    def test_push_to_a_fork_is_not_gated(self):
+        self.enable({"triggers": ["git-push-protected"]}, on_base=True)
+        self.rkb(self.main, "install-git-hook")
+        fork = self.tmp / "fork" / "widget.git"
+        fork.parent.mkdir()
+        git(self.tmp, "init", "-q", "--bare", "-b", "main", str(fork))
+        git(self.main, "remote", "add", "fork", str(fork))
+        (self.main / "app.py").write_text("x = 7\n")
+        git(self.main, "commit", "-qam", "c")
+        r = subprocess.run(["git", "-C", str(self.main), "push", "fork", "HEAD:main"], capture_output=True, text=True, env=self.env)
+        self.assertEqual(r.returncode, 0, r.stderr)
 
     def test_hooks_path_repo_gets_instructions(self):
         git(self.main, "config", "core.hooksPath", ".husky")

@@ -30,7 +30,7 @@ WRAPPERS = {"command", "exec", "nohup", "time", "sudo", "builtin", "nice", "caff
 # Programs whose arguments are data, never executed: mentions in them are ignored unless the
 # command line also feeds text to a shell (a pipe into sh, xargs, source).
 DATA_PROGRAMS = {"git", "gh", "grep", "egrep", "fgrep", "rg", "ag", "ack", "echo", "printf", "cat",
-                 "less", "head", "tail", "wc", "rkb", "jq", "true", ":"}
+                 "less", "more", "head", "tail", "wc", "rkb", "jq", "true", ":", "sed", "tee", "ls", "diff"}
 
 VALUE_FLAGS = {
     "gh-pr-merge": {"-R", "--repo", "-A", "--author-email", "-b", "--body", "-F", "--body-file",
@@ -75,18 +75,44 @@ class Result:
 
 # ---- tokenizer -----------------------------------------------------------------------------
 
-def tokenize(s):
-    """[('w', word) | ('op', op) | ('doc', heredoc body)]"""
+def _close_paren(s, i):
+    """Index just past the ')' matching the '(' before i, skipping quoted text."""
+    depth, n = 1, len(s)
+    while i < n and depth:
+        c = s[i]
+        if c == "\\":
+            i += 2
+            continue
+        if c in "'\"":
+            j = s.find(c, i + 1)
+            i = n if j < 0 else j + 1
+            continue
+        depth += c == "("
+        depth -= c == ")"
+        i += 1
+    return i
+
+
+def tokenize(s, subs=None):
+    """[('w', word) | ('op', op) | ('doc', heredoc or here-string text)]
+
+    Command substitutions inside double quotes ("$(...)", "`...`") are appended to subs.
+    """
+    subs = [] if subs is None else subs
     toks = []
     word = None
+    herestring = False
     i, n = 0, len(s)
     pending_docs = []  # heredoc delimiters waiting for the next newline
     drop_next = False  # the next word is a redirect target
 
     def flush():
-        nonlocal word, drop_next
+        nonlocal word, drop_next, herestring
         if word is not None:
-            if drop_next:
+            if herestring:
+                toks.append(("doc", word))
+                herestring = False
+            elif drop_next:
                 drop_next = False
             else:
                 toks.append(("w", word))
@@ -110,6 +136,19 @@ def tokenize(s):
         if c == '"':
             j, buf = i + 1, []
             while j < n and s[j] != '"':
+                if s.startswith("$(", j):
+                    end = _close_paren(s, j + 2)
+                    subs.append(s[j + 2:end - 1])
+                    buf.append(s[j:end])
+                    j = end
+                    continue
+                if s[j] == "`":
+                    end = s.find("`", j + 1)
+                    end = n if end < 0 else end
+                    subs.append(s[j + 1:end])
+                    buf.append(s[j:end + 1])
+                    j = end + 1
+                    continue
                 if s[j] == "\\" and j + 1 < n and s[j + 1] in '"\\$`\n':
                     if s[j + 1] != "\n":
                         buf.append(s[j + 1])
@@ -149,7 +188,12 @@ def tokenize(s):
             toks.append(("op", "$("))
             i += 2
             continue
-        if s.startswith("<<", i) and not s.startswith("<<<", i):
+        if s.startswith("<<<", i):
+            flush()
+            i += 3
+            herestring = True
+            continue
+        if s.startswith("<<", i):
             flush()
             i += 2
             if i < n and s[i] == "-":
@@ -221,26 +265,41 @@ def _gh_repo_env(words):
     return None
 
 
+# Option flags that take a value, per wrapper, so the value is not taken for the program.
+WRAPPER_VALUE_FLAGS = {
+    "sudo": {"-u", "-g", "-h", "-p", "-C", "-U", "-r", "-t", "-D", "-R", "-T"},
+    "doas": {"-u", "-C"},
+    "env": {"-u", "-C", "-S", "--unset", "--chdir", "--split-string"},
+    "timeout": {"-s", "-k", "--signal", "--kill-after"},
+    "nice": {"-n", "--adjustment"},
+    "time": {"-o", "-f"},
+}
+KEYWORDS = {"{", "}", "!", "if", "then", "do", "else", "elif", "while", "until", "time"}
+
+
 def _strip_prefix(words):
     i = 0
     while i < len(words):
         w = words[i]
         b = os.path.basename(w)
-        if _ASSIGN.match(w):
+        if _ASSIGN.match(w) or w in KEYWORDS:
             i += 1
-        elif b == "env":
+        elif b in WRAPPERS or b in ("env", "timeout"):
+            vflags = WRAPPER_VALUE_FLAGS.get(b, set())
             i += 1
-            while i < len(words) and (words[i].startswith("-") or _ASSIGN.match(words[i])):
-                i += 1
-        elif b == "timeout":
-            i += 1
-            while i < len(words) and words[i].startswith("-"):
-                i += 1
-            i += 1  # duration
-        elif b in WRAPPERS:
-            i += 1
-            while i < len(words) and words[i].startswith("-"):
-                i += 1
+            while i < len(words):
+                x = words[i]
+                if x == "--":
+                    i += 1
+                    break
+                if x in vflags:
+                    i += 2
+                elif x.startswith("-") or (b == "env" and _ASSIGN.match(x)):
+                    i += 1
+                else:
+                    break
+            if b == "timeout":
+                i += 1  # duration
         else:
             break
     return words[i:]
@@ -257,7 +316,7 @@ def _parse_gh(words, kind_hint=None):
         pos.append(w)
         i += 1
     kind = KINDS.get(tuple(pos)) if len(pos) == 2 else None
-    if not kind:
+    if not kind or "-h" in words or "--help" in words:
         return None
     vf = VALUE_FLAGS[kind]
     selector = repo = head = base = None
@@ -311,6 +370,43 @@ def _join(d, p):
     return os.path.normpath(os.path.join(d, p))
 
 
+def _cd_target(w):
+    """The operand of cd/pushd after its options; '-' (previous dir) is unknown."""
+    args = w[1:]
+    k = 0
+    while k < len(args) and args[k].startswith("-") and args[k] != "-":
+        if args[k] == "--":
+            k += 1
+            break
+        k += 1
+    return args[k] if k < len(args) else "~"
+
+
+def _feeds_shell(w):
+    """A shell, xargs or source that runs text from stdin, a here-doc or its arguments."""
+    prog = os.path.basename(w[0]) if w else ""
+    if prog in ("xargs", "source", ".", "parallel"):
+        return True
+    if prog in SHELLS:
+        args = w[1:]
+        if any(x.startswith("-") and not x.startswith("--") and "c" in x for x in args):
+            return False
+        return all(x.startswith("-") for x in args)  # no script file: reads stdin
+    return False
+
+
+def _dynamic_exec(cmds):
+    """eval, source, or `sh -c "$VAR"`: text from a variable may run as a command."""
+    for words, docs, op in cmds:
+        w = _strip_prefix(words)
+        prog = os.path.basename(w[0]) if w else ""
+        if prog in ("eval", "source", "."):
+            return True
+        if prog in SHELLS and any("$" in x for x in w[1:]):
+            return True
+    return False
+
+
 def parse(command, cwd=None, _depth=0):
     res = Result()
     if _depth > 4:
@@ -322,24 +418,27 @@ def parse(command, cwd=None, _depth=0):
     if m:
         w = m.group(1).split()
         res.mentions.append(Mention(KINDS[(w[0], w[1])], cwd, "gh reached through a substitution or variable"))
-    cmds = _commands(tokenize(command))
-    feeds_shell = False
-    for words, docs, op in cmds:
-        w = _strip_prefix(words)
-        prog = os.path.basename(w[0]) if w else ""
-        if prog in ("xargs", "source", ".", "parallel") or (
-                prog in SHELLS and not any(x.startswith("-") and "c" in x for x in w[1:]) and len(w) == 1):
-            feeds_shell = True
+    subs = []
+    cmds = _commands(tokenize(command, subs))
+    for sub_text in subs:  # "$(...)" and "`...`" inside double quotes
+        sub = parse(sub_text, cwd, _depth + 1)
+        res.calls += sub.calls
+        res.mentions += sub.mentions
+    feeds_shell = any(_feeds_shell(_strip_prefix(words)) for words, _, _ in cmds)
+    if _dynamic_exec(cmds):
+        k = mention_kind(command)
+        if k:
+            res.mentions.append(Mention(k, cwd, "it may run from a variable (eval, source or sh -c \"$VAR\")"))
     d = cwd
     for words, docs, op in cmds:
         w = _strip_prefix(words)
         prog = os.path.basename(w[0]) if w else ""
         handled_text = []
         if prog in ("cd", "pushd"):
-            target = w[1] if len(w) > 1 else "~"
-            if "$" in target or "`" in target or d == UNKNOWN:
+            target = _cd_target(w)
+            if "$" in target or "`" in target or target == "-" or d == UNKNOWN:
                 d = UNKNOWN  # a directory the hook cannot follow, from here on
-            elif not target.startswith("-"):
+            else:
                 d = _join(d, target)
             continue
         if prog in SHELLS:

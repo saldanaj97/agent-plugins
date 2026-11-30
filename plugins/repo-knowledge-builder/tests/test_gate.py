@@ -198,6 +198,14 @@ class Config(Scratch):
         self.assertIn("invalid JSON", err)
         self.assertEqual(self.hook(wt, "ls -la")[0], ALLOW)
 
+    def test_null_config_section_is_a_config_error(self):
+        wt, sha = self.branch("b1", ["app.py"])
+        self.enable({"quiz": None}, checkout=wt)
+        self.fake_pr(sha, ["app.py"], number=7)
+        code, out = self.rkb(wt, "status")
+        self.assertIn("quiz must be an object", out)
+        self.assertEqual(self.hook(wt, "gh pr merge 7")[0], BLOCK)
+
     def test_bad_values_rejected(self):
         wt, sha = self.branch("b1", ["app.py"])
         self.enable({"quiz": {"questions": 3, "pass_mark": 4}}, checkout=wt)
@@ -227,6 +235,55 @@ class Guard(Scratch):
         self.assertEqual(self.tool_hook("Write", {"file_path": str(self.main / "app.py"), "content": "x"})[0], ALLOW)
         self.assertEqual(self.tool_hook("Edit", {"file_path": str(self.main / ".claude/settings.json"),
                                                  "old_string": "a", "new_string": "b"})[0], ALLOW)
+
+
+class ReviewRegressions(Scratch):
+    """Inputs an independent review found slipping through or falsely blocked."""
+
+    def setUp(self):
+        super().setUp()
+        self.enable(on_base=True)
+        self.wt, self.sha = self.branch("b1", ["app.py"])
+        self.fake_pr(self.sha, ["app.py"], number=7)
+
+    def test_obfuscated_and_nested_calls_block(self):
+        for cmd in ["g\\h pr merge 7", "'g'h pr merge 7", "${g}h pr merge 7",
+                    "echo 'gh pr merge 7' | bash -s", "echo 'gh pr merge 7' | sh -x",
+                    "bash <<< 'gh pr merge 7'", 'out="$(gh pr merge 7)"', 'echo "`gh pr merge 7`"',
+                    "CMD='gh pr merge 7'; eval \"$CMD\"", "CMD='gh pr merge 7'; bash -c \"$CMD\"",
+                    "{ gh pr merge 7; }", "if gh pr merge 7; then echo ok; fi", "sudo -u me gh pr merge 7",
+                    "timeout -s KILL 5 gh pr merge 7", "env -u X gh pr merge 7", "nice -n 5 gh pr merge 7"]:
+            self.assertEqual(self.hook(self.wt, cmd)[0], BLOCK, cmd)
+
+    def test_cd_flags_and_new_dirs_resolve_the_repo(self):
+        other = self.tmp / "elsewhere"
+        other.mkdir()
+        for cmd in [f"cd -P {self.wt} && gh pr merge 7", f"cd -- {self.wt} && gh pr merge 7",
+                    f"cd {self.wt}/nosuch && gh pr merge 7", f"cd {self.wt} && mkdir -p sub && cd sub && gh pr merge 7"]:
+            self.assertEqual(self.hook(other, cmd)[0], BLOCK, cmd)
+        self.assertEqual(self.hook(self.wt, "cd - && gh pr merge 7")[0], BLOCK)
+
+    def test_no_false_blocks(self):
+        for cmd in ["gh pr merge --help", "gh pr create -h", "git commit -m 'fix rkb gate bypass'",
+                    "grep -rn rkb-quiz .", "sed -n '/gh pr merge/p' README.md", "ls .git/rkb-quiz/passes"]:
+            self.assertEqual(self.hook(self.wt, cmd)[0], ALLOW, cmd)
+
+    def test_settings_and_plugin_disable_are_guarded(self):
+        (self.main / ".claude").mkdir(exist_ok=True)
+        (self.main / ".claude" / "settings.json").write_text('{"enabledPlugins": {"repo-knowledge-builder@m": true}}')
+        self.assertEqual(self.tool_hook("Write", {"file_path": str(self.main / ".claude/settings.json"), "content": "{}"})[0], BLOCK)
+        self.assertEqual(self.hook(self.main, "claude plugin disable repo-knowledge-builder@m")[0], BLOCK)
+
+    def test_renamed_code_into_docs_is_not_skipped(self):
+        git(self.main, "mv", "app.py", "docs-app.md")
+        git(self.main, "commit", "-qm", "move")
+        sha = git(self.main, "rev-parse", "HEAD")
+        data = {"number": 9, "headRefOid": sha, "headRefName": "main2", "baseRefName": "main", "url": "u",
+                "title": "t", "additions": 0, "deletions": 0,
+                "files": [{"path": "docs-app.md", "changeType": "RENAMED"}]}
+        (self.ghdir / "pr-9.json").write_text(json.dumps(data))
+        self.assertEqual(self.hook(self.main, "gh pr merge 9")[0], BLOCK)
+
 
 
 if __name__ == "__main__":

@@ -69,6 +69,15 @@ def _pr_target(root, data, what):
     # gh lists at most 100 files; a longer list may be cut off, so treat it as unknown.
     if len(files) >= 100:
         files = None
+    # gh lists only a rename's new path; a local diff without rename detection has both.
+    base = f"origin/{data.get('baseRefName')}" if data.get("baseRefName") else None
+    if base and gitx.rev(root, data["headRefOid"]) and gitx.rev(root, base):
+        local = gitx.changed_files(root, base, data["headRefOid"])
+        if local is not None:
+            files = local
+    elif files and any(str(f.get("changeType", "")).upper() in ("RENAMED", "COPIED")
+                       for f in data.get("files") or [] if isinstance(f, dict)):
+        files = None
     lines = None
     if isinstance(data.get("additions"), int) and isinstance(data.get("deletions"), int):
         lines = data["additions"] + data["deletions"]

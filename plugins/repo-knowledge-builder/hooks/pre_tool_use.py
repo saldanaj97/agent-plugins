@@ -36,7 +36,7 @@ def main():
         reason = guard.check(tool, ti)
         if reason:
             deny(reason)
-        if tool != "Bash" or "gh" not in cmd:
+        if tool != "Bash":
             return 0
         cwd = payload.get("cwd") or os.environ.get("CLAUDE_PROJECT_DIR") or os.getcwd()
         try:
