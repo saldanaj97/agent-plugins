@@ -100,6 +100,9 @@ def registered_key(project):
 
 def status_line(project=None, mark=False) -> str:
     line = status_info(project)["line"]
-    if mark and line:
-        mark_seen(registered_key(project))
+    # Marking with no registered project would move the global fallback and hide every
+    # other project's new items, so only a registered project is marked.
+    key = registered_key(project)
+    if mark and line and key:
+        mark_seen(key)
     return line
