@@ -356,13 +356,14 @@ def cmd_events(a):
 
 
 def cmd_status(a):
-    info = status.status_info(_registered_cwd())
+    proj = _registered_cwd()
+    info = status.status_info(proj)
     if a.json:
         _json(info)
     elif info["line"]:
         _out(info["line"])
     if a.mark_seen:
-        status.mark_seen()
+        status.mark_seen(proj)
     return 0
 
 
