@@ -167,6 +167,14 @@ class SubagentReportTest(CaptureTestCase):
         self.stop("agent-factory:lead-eng", "Waiting for the implementer's receipt.", agent_id="lead1")
         self.assertEqual(len(self.reports("lead1")), 1)
 
+    def test_only_a_subagent_handback_is_recorded_from_posttooluse(self):
+        r = self.run_hook("capture_subagent.py", {
+            "hook_event_name": "PostToolUse", "tool_name": "TaskStop", "agent_type": "agent-factory:lead-eng",
+            "agent_id": "lead1", "tool_input": {"message": "Not a report."}, "cwd": str(self.root),
+            "session_id": "s1"})
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(self.reports("lead1"), [])
+
     def test_a_foreground_child_is_not_tracked(self):
         self.spawn("lead1", "impl1", is_async=False)
         self.stop("agent-factory:lead-eng", "Done.", agent_id="lead1", background=["lead1", "impl1"])

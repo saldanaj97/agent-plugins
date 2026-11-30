@@ -105,6 +105,8 @@ def main():
         note_child(api, data)
         return
     handback = data.get("hook_event_name") == "PostToolUse"
+    if handback and data.get("tool_name") != "SubagentHandback":
+        return
     if handback:
         tool_input = data.get("tool_input") if isinstance(data.get("tool_input"), dict) else {}
         report = tool_input.get("message")
