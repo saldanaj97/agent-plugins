@@ -12,7 +12,7 @@ from .paths import data_dir, ensure_layout, sync_pointer  # noqa: F401  (re-expo
 
 __all__ = [
     "data_dir", "project_key", "project_registered", "add_event", "context_text",
-    "status_line", "pending_count", "last_brain_run", "ensure_layout", "sync_pointer",
+    "session_context_text", "session_refresh_text", "status_line", "pending_count", "last_brain_run", "ensure_layout", "sync_pointer",
 ]
 
 
@@ -35,6 +35,16 @@ def add_event(kind, text, project=None, session_id=None, agent_type=None, meta=N
 
 def context_text(role: str, project: Optional[str]) -> str:
     return _lessons.context_text(role, project)
+
+
+def session_context_text(project: Optional[str], session_id: Optional[str] = None, status_line: str = "") -> str:
+    """The lessons for the main session; with a session id, records what was injected."""
+    return _lessons.session_context_text(project, session_id, status_line)
+
+
+def session_refresh_text(project: Optional[str], session_id: Optional[str], status_line: str = "") -> str:
+    """What changed for this session since it last loaded lessons; empty when nothing did."""
+    return _lessons.session_refresh_text(project, session_id, status_line)
 
 
 def status_line(project: Optional[str], mark_seen: bool = False) -> str:

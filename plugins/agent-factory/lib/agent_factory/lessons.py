@@ -3,11 +3,12 @@ from __future__ import annotations
 
 import re
 import secrets
+import time
 from pathlib import Path
 
 from . import paths
 from .projects import registered
-from .util import AFError, locked, now_iso, parse_iso, read_doc, write_doc
+from .util import AFError, atomic_write, locked, now_iso, parse_iso, read_doc, read_json, write_doc, write_json
 
 ROLES = (
     "chief", "lead-eng", "lead-product", "lead-design", "lead-marketing", "lead-ops",
@@ -24,6 +25,10 @@ PROMOTE_AT = 3
 CONTEXT_LIMIT = 30
 CONTEXT_HEADER = "Learned preferences from past work with this user. Follow them unless your task says otherwise:"
 ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
+SESSION_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
+SESSION_STATE_DAYS = 14
+EXPORT_START = "<!-- agent-factory:lessons start -->"
+EXPORT_END = "<!-- agent-factory:lessons end -->"
 
 
 # Role names before 0.2.0, when leads and workers got rank prefixes. Lessons written
@@ -331,17 +336,159 @@ def context_text(role, project=None) -> str:
         picked.append(l)
     if not picked:
         return ""
+    picked = _sorted_limited(picked)
+    lines = [CONTEXT_HEADER] + [_bullet(l) for l in picked]
+    _touch_applied([l["id"] for l in picked])
+    return "\n".join(lines)
+
+
+def _sorted_limited(picked):
     picked.sort(key=lambda l: (
         0 if l["status"] == "active" else 1,
         0 if l["scope"] == "project" else 1,
         str(l.get("created") or ""),
     ))
-    picked = picked[:CONTEXT_LIMIT]
-    lines = [CONTEXT_HEADER]
-    for l in picked:
-        lines.append("- " + l["rule"] + (" (on trial)" if l["status"] == "trial" else ""))
+    return picked[:CONTEXT_LIMIT]
+
+
+def _in_scope(project):
+    return project if (project and paths.KEY_RE.match(project) and paths.project_lessons_dir(project).is_dir()) else None
+
+
+def session_lessons(project=None):
+    """The lessons that apply to the main session: every active and trial lesson in scope
+    (yours and the project's), whatever its roles, except those written only for the brain."""
+    picked = [l for l in list_lessons(project=_in_scope(project))
+              if l["status"] in ("active", "trial") and set(l["roles"]) != {"brain"}]
+    return _sorted_limited(picked)
+
+
+def _bullet(l):
+    return "- " + l["rule"] + (" (on trial)" if l["status"] == "trial" else "")
+
+
+def _session_state_path(session_id):
+    if not isinstance(session_id, str) or not SESSION_RE.match(session_id):
+        return None
+    return paths.state_dir() / "sessions" / (session_id + ".json")
+
+
+def _snapshot(picked):
+    return {l["id"]: {"status": l["status"], "rule": l["rule"]} for l in picked}
+
+
+def _prune_session_state(directory):
+    cutoff = time.time() - SESSION_STATE_DAYS * 86400
+    try:
+        for f in directory.glob("*.json"):
+            try:
+                if f.stat().st_mtime < cutoff:
+                    f.unlink()
+            except OSError:
+                continue
+    except OSError:
+        pass
+
+
+def _save_session_state(path, picked, line):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    write_json(path, {"lessons": _snapshot(picked), "status_line": line or ""})
+
+
+def session_context_text(project=None, session_id=None, status_line="") -> str:
+    """The injection text for the main session, empty when nothing applies. Updates
+    last_applied. With a session id it also records what was injected, so that
+    session_refresh_text can tell later what changed."""
+    picked = session_lessons(project)
+    if session_id:
+        path = _session_state_path(session_id)
+        if path:
+            try:
+                _prune_session_state(path.parent)
+                _save_session_state(path, picked, status_line)
+            except OSError:
+                pass
+    if not picked:
+        return ""
     _touch_applied([l["id"] for l in picked])
-    return "\n".join(lines)
+    return "\n".join([CONTEXT_HEADER] + [_bullet(l) for l in picked])
+
+
+def session_refresh_text(project, session_id, status_line="") -> str:
+    """What changed for this session since it last loaded lessons, empty when nothing did.
+    status_line is shown once, when it differs from the last one shown. A session with no
+    saved state (it started before this was recorded) gets a baseline and no text."""
+    path = _session_state_path(session_id)
+    if not path:
+        return ""
+    picked = session_lessons(project)
+    state = read_json(path, None)
+    if not isinstance(state, dict):
+        try:
+            _save_session_state(path, picked, status_line)
+        except OSError:
+            pass
+        return ""
+    old = state.get("lessons") if isinstance(state.get("lessons"), dict) else {}
+    new = _snapshot(picked)
+    shown_line = state.get("status_line") or ""
+    parts = []
+    if new != old:
+        changed = [l for l in picked if new[l["id"]] != old.get(l["id"])]
+        gone = [(old[i], i) for i in old if i not in new]
+        parts.append("Learned preferences changed since this session last loaded them.")
+        if changed:
+            parts.append("New or changed, follow them:")
+            parts += [_bullet(l) for l in changed]
+        if gone:
+            parts.append("No longer apply, stop following them:")
+            parts += ["- " + str((o or {}).get("rule") or i) for o, i in gone]
+        parts.append("If you are the chief of staff in this session, pass what concerns a running lead to it with SendMessage.")
+        _touch_applied([l["id"] for l in changed])
+    if status_line and status_line != shown_line:
+        parts.append(status_line)
+        shown_line = status_line
+    if not parts:
+        return ""
+    try:
+        _save_session_state(path, picked, shown_line)
+    except OSError:
+        pass
+    return "\n".join(parts)
+
+
+def export_markdown(project=None) -> str:
+    """The active lessons in scope as Markdown bullets, for an AGENTS.md Standing rules section."""
+    picked = [l for l in list_lessons(project=_in_scope(project))
+              if l["status"] == "active" and set(l["roles"]) != {"brain"}]
+    return "\n".join("- " + l["rule"] for l in _sorted_limited(picked))
+
+
+def write_export(path, bullets) -> str:
+    """Put bullets between the managed markers in the file at path, under its
+    `## Standing rules` heading. Text outside the markers is never touched. Returns the new text."""
+    path = Path(path)
+    try:
+        text = path.read_text(encoding="utf-8") if path.exists() else ""
+    except OSError as exc:
+        raise AFError(f"cannot read {path}: {exc}")
+    block = EXPORT_START + "\n" + (bullets + "\n" if bullets else "") + EXPORT_END
+    a, b = text.find(EXPORT_START), text.find(EXPORT_END)
+    if a >= 0 and b > a:
+        new = text[:a] + block + text[b + len(EXPORT_END):]
+    elif a >= 0 or b >= 0:
+        raise AFError(f"{path} has an unmatched agent-factory lessons marker; fix or remove it first")
+    else:
+        m = re.search(r"^##[ \t]+Standing rules[ \t]*$", text, re.MULTILINE)
+        if m:
+            tail = text[m.end():].lstrip("\n")
+            new = text[:m.end()] + "\n\n" + block + ("\n\n" + tail if tail else "\n")
+        else:
+            base = text.rstrip("\n")
+            new = (base + "\n\n" if base else "") + "## Standing rules\n\n" + block + "\n"
+    if new != text:
+        atomic_write(path, new)
+    return new
 
 
 def _touch_applied(ids):
