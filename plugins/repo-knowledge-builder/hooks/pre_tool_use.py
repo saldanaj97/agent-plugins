@@ -46,7 +46,11 @@ def main():
                 gate.record_block(b)
             except Exception:
                 pass
-            deny(str(b))
+            msg = str(b)
+            if not b.targets:
+                msg += ("\nIf this should go through anyway, only the user can skip the quiz: "
+                        "/repo-knowledge-builder:bypass <PR number or sha> <repo path>. Never work around it yourself.")
+            deny(msg)
         return 0
     except SystemExit:
         raise
