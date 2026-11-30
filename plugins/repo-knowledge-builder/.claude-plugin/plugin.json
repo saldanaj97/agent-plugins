@@ -1,6 +1,6 @@
 {
   "name": "repo-knowledge-builder",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "A PR quiz gate: before an agent-written PR merges, quiz the user on its diff so they understand the code. Per-repo config, multiple choice or free text, skip rules, user-only bypass, local or Notion records, and stats.",
   "author": {"name": "saldanaj97"},
   "license": "MIT",
