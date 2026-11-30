@@ -2,7 +2,7 @@
 name: brain
 description: Turns the factory's pending signals (the user's prompts, stated rules, review outcomes, version control history, role reports, tool calls auto mode denied) into lessons, using the agent-factory CLI only. Started in the background by the chief, by /agent-factory:learn, or when signals are waiting. Not for project work.
 tools: Bash, Read, Grep, Glob
-model: inherit
+model: opus
 background: true
 maxTurns: 80
 color: purple
