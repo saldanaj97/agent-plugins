@@ -1,0 +1,13 @@
+{
+  "name": "repo-knowledge-builder",
+  "owner": {"name": "saldanaj97"},
+  "description": "A PR quiz gate for Claude Code: understand the code your agents write before it merges.",
+  "plugins": [
+    {
+      "name": "repo-knowledge-builder",
+      "source": "./plugins/repo-knowledge-builder",
+      "description": "Quiz the user on a PR's diff before it merges; user-only bypass, skip rules, records and stats.",
+      "category": "productivity"
+    }
+  ]
+}
