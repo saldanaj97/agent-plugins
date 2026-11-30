@@ -1,6 +1,7 @@
 """`agent-factory vcs sync`: read each opted-in project's version control history and record
 what is new as signals for the brain. What it reads depends on the project's vcs settings
-(projects.VCS_LEVELS); a project left at "off" is never read."""
+(projects.VCS_LEVELS). At every level it closes out the factory's own tracked pull requests
+(prs.sync); below factory-prs that reads only whether each was merged or closed."""
 from __future__ import annotations
 
 from . import projects
@@ -23,13 +24,15 @@ def sync(keys, fetch=False):
     for p in _targets(keys):
         key = p["key"]
         v = projects.vcs_settings(p)
+        steps = []
         if v["level"] == "off":
             lines.append(f"{key}: version control learning is off "
                          f"(turn it on with: agent-factory project set vcs.level=<local|factory-prs|all>)")
-            continue
-        steps = [("local", lambda: vcs_local.sync(p, fetch=fetch))]
-        if projects.vcs_allows(p, "factory-prs"):
-            steps.append(("factory-prs", lambda: prs.sync(project=key)))
+        else:
+            steps.append(("local", lambda: vcs_local.sync(p, fetch=fetch)))
+        # prs.sync applies the level itself: decision-only below factory-prs, full at and above.
+        steps.append(("prs" if not projects.vcs_allows(p, "factory-prs") else "factory-prs",
+                      lambda: prs.sync(project=key)))
         if projects.vcs_allows(p, "all"):
             steps.append(("all", lambda: repo_activity.sync(p)))
         for tier, run in steps:
