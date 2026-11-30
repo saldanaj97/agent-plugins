@@ -49,7 +49,17 @@ def nudge(api, key):
     if pending <= 0:
         return ""
     age = hours_since(api.last_brain_run())
-    if pending >= NUDGE_PENDING or age is None or age > NUDGE_AGE_HOURS:
+    try:
+        policy = api.brain_due(key)
+    except Exception:
+        policy = {"setting": "after_each_report", "due": True}
+    if policy["setting"] == "manual":
+        return ""
+    if policy["setting"] == "after_each_report":
+        due = pending >= NUDGE_PENDING or age is None or age > NUDGE_AGE_HOURS
+    else:
+        due = policy["due"]
+    if due:
         when = "has never run" if age is None else "last ran %d hours ago" % int(age)
         return (
             "The agent-factory has %d unreviewed signal%s for this project and its brain %s. "
@@ -67,6 +77,10 @@ def main():
     # Each step on its own: a failed pointer write must not stop the export.
     try:
         api.sync_pointer()
+    except Exception:
+        pass
+    try:
+        api.record_brain_runs()
     except Exception:
         pass
     data_dir = str(api.data_dir())

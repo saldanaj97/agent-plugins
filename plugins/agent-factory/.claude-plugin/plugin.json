@@ -27,6 +27,19 @@
       "description": "Show the live team panel (the chief, its leads and their workers) above the prompt, and as a side pane in the desktop app and VS Code. /agent-factory:panel on|off changes it for one session.",
       "default": true,
       "required": false
+    },
+    "brain_runs": {
+      "type": "string",
+      "title": "Brain runs",
+      "description": "When the chief starts the brain to turn signals into lessons. after_each_report: after every lead's report. when_pending: when 5 or more signals wait, or you stated a rule (default). daily: at most once a day. manual: only when you run /agent-factory:learn.",
+      "options": [
+        "after_each_report",
+        "when_pending",
+        "daily",
+        "manual"
+      ],
+      "default": "when_pending",
+      "required": false
     }
   },
   "types": "./types/index.d.ts"

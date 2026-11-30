@@ -10,7 +10,7 @@ import sys
 import datetime
 from pathlib import Path
 
-from . import events, lessons, paths, projects, queue_items, status
+from . import brain_policy, events, lessons, paths, projects, queue_items, status
 from .util import AFError
 
 PROG = "agent-factory"
@@ -379,6 +379,21 @@ def cmd_status(a):
     return 0
 
 
+def cmd_brain(a):
+    proj = _registered_cwd()
+    if a.bcmd == "due":
+        d = brain_policy.due(proj)
+        if a.json:
+            _json(d)
+        else:
+            _out(brain_policy.due_line(proj))
+        return 0
+    if a.bcmd == "setting":
+        _out(brain_policy.setting())
+        return 0
+    return 2
+
+
 def cmd_queue(a):
     project = _project_arg(a.project, require_registered=True)
     if a.qcmd == "add":
@@ -627,6 +642,13 @@ def build_parser():
     x.add_argument("--json", action="store_true")
     x.add_argument("--mark-seen", action="store_true")
 
+    bp = sub.add_parser("brain", help="whether the brain should run now, under the brain_runs option")
+    bs = bp.add_subparsers(dest="bcmd", metavar="<due|setting>")
+    bs.required = True
+    x = bs.add_parser("due", help="'due: ...' or 'not due: ...' for the cwd's project, with the reason")
+    x.add_argument("--json", action="store_true")
+    bs.add_parser("setting", help="the brain_runs setting in force: " + ", ".join(brain_policy.SETTINGS))
+
     qp = sub.add_parser("queue", help="items for the user's review")
     qs = qp.add_subparsers(dest="qcmd", metavar="<add|list|show|done>")
     qs.required = True
@@ -690,7 +712,7 @@ def build_parser():
 
 HANDLERS = {
     "paths": cmd_paths, "doctor": cmd_doctor, "project": cmd_project, "lesson": cmd_lesson,
-    "context": cmd_context, "event": cmd_event, "events": cmd_events, "status": cmd_status,
+    "context": cmd_context, "event": cmd_event, "events": cmd_events, "status": cmd_status, "brain": cmd_brain,
     "queue": cmd_queue, "prs": cmd_prs, "vcs": cmd_vcs, "worktrees": cmd_worktrees, "export": cmd_export,
 }
 

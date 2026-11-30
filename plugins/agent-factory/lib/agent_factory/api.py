@@ -4,6 +4,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Optional
 
+from . import brain_policy as _brain_policy
 from . import events as _events
 from . import lessons as _lessons
 from . import projects as _projects
@@ -12,7 +13,8 @@ from .paths import data_dir, ensure_layout, sync_pointer  # noqa: F401  (re-expo
 
 __all__ = [
     "data_dir", "project_key", "project_registered", "add_event", "context_text",
-    "session_context_text", "session_refresh_text", "status_line", "pending_count", "last_brain_run", "ensure_layout", "sync_pointer",
+    "session_context_text", "session_refresh_text", "status_line", "pending_count", "last_brain_run",
+    "record_brain_runs", "brain_due", "ensure_layout", "sync_pointer",
 ]
 
 
@@ -61,3 +63,13 @@ def pending_count(project: Optional[str]) -> int:
 
 def last_brain_run() -> Optional[str]:
     return _events.last_brain_run()
+
+
+def record_brain_runs() -> str:
+    """Record the brain_runs option (hooks only see it) for the CLI. Returns the setting."""
+    return _brain_policy.record()
+
+
+def brain_due(project: Optional[str]) -> dict:
+    """Whether the brain should run now under the brain_runs setting, and why."""
+    return _brain_policy.due(project)

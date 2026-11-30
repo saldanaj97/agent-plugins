@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import datetime
 
-from . import events, lessons, paths
+from . import brain_policy, events, lessons, paths
 from .projects import registered
 from .util import iso_after, locked, now_iso, parse_iso, read_json, write_json
 
@@ -90,6 +90,7 @@ def status_info(project=None) -> dict:
         "queue_new": len(queue_new),
         "pending_events": events.count_pending(blist),
         "last_brain_run": events.last_brain_run(),
+        "brain_runs": brain_policy.setting(),
         "last_seen": seen,
     }
 

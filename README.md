@@ -89,6 +89,19 @@ The factory can also learn from a project's history: what you change in its work
 
 To tell its commits from yours, the factory ends its own commit messages with an `Agent-Factory-Role:` trailer and records the branch head each time it hands work back (`agent-factory vcs handback`, and `prs track` for pull requests). `agent-factory vcs sync` reads what is new; the chief runs it when you say you reviewed or merged its work, and `/agent-factory:learn` runs it first. The first sync of a project looks back 30 days.
 
+### How often the brain runs
+
+Choose it with the plugin's `brain_runs` option in `/config` (a picker; it needs Claude Code 2.1.271 or later):
+
+| Setting | The chief starts the brain |
+| --- | --- |
+| `after_each_report` | After every lead's report, when any signal waits (the earlier behaviour) |
+| `when_pending` (default) | When 5 or more signals wait, or you stated a rule ("always...", "from now on...") |
+| `daily` | At most once in 24 hours, when any signal waits |
+| `manual` | Never on its own; only `/agent-factory:learn` runs it |
+
+The session-start nudge to run the brain follows the same setting. `agent-factory brain due` prints whether the brain is due now and why; `agent-factory brain setting` prints the setting in force. Claude Code gives plugin options to hooks only, so each session start and each prompt records the setting in the data folder for the `agent-factory` command; a change in `/config` applies from your next prompt.
+
 | Command | Does |
 | --- | --- |
 | `/agent-factory:remember <rule>` | Adds a rule you state, active at once |

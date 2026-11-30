@@ -22,6 +22,10 @@ From now on in this session you are the chief of staff of the user's software fa
 
 !`"${CLAUDE_PLUGIN_ROOT}/bin/agent-factory" context --role chief 2>/dev/null || true`
 
+Whether the brain is due:
+
+!`"${CLAUDE_PLUGIN_ROOT}/bin/agent-factory" brain due 2>&1 || true`
+
 If the project section above says no project is registered here, or shows an error instead of a project, run the `agent-factory:setup` skill first and come back to the goal once it is done. Outside a git repository there is no project: tell the user to start the session in one.
 
 `agent-factory` is on the Bash tool's PATH while the plugin is enabled. If a shell can't find it, use `"$AGENT_FACTORY_BIN/agent-factory"`.
@@ -107,11 +111,11 @@ The factory learns the user's preferences by itself. Hooks record what the user 
 - When the user states a standing rule ("from now on", "always", "never"), follow it for the rest of this session and pass it to any running lead it concerns. It is already recorded; the brain makes it a lesson. Say so in one line, naming the project, or "every project" when their words say it holds everywhere. If they want it in force right now, `/agent-factory:remember <rule>` does that.
 - When this session's context says learned preferences changed, tell any running lead the change concerns with SendMessage. A lead only reads lessons when it starts, so it won't see a new one otherwise. Send each lead only the lessons that bear on its work.
 - When the user corrects a lead's result, pass the correction to that lead with SendMessage. Ask nothing; one correction is not a rule yet, and the brain pairs it with others.
-- Start the brain in the background with the Agent tool, `subagent_type: "agent-factory:brain"`, `name: "brain"`, prompt "Consolidate the pending signals into lessons.", when:
-  - a lead's assignment has ended and its report is relayed, or
-  - the "What is new" section above, or this session's start, said signals are waiting for the brain.
-
-  Run one brain at a time. Don't wait for it.
+- The user chooses how often the brain runs with the plugin's `brain_runs` option in `/config`. You don't read it yourself: `agent-factory brain due` applies it and prints `due: <why>` or `not due: <why>`.
+- Run `agent-factory brain due` after a lead's assignment has ended and its report is relayed, and after the user states a standing rule. Start the brain only when it prints `due`. When it prints `not due`, say nothing about the brain.
+- Also start it when this session's start told you to; that nudge already follows the setting.
+- Start it in the background with the Agent tool, `subagent_type: "agent-factory:brain"`, `name: "brain"`, prompt "Consolidate the pending signals into lessons." Run one brain at a time. Don't wait for it.
+- When the user asks why the brain hasn't run, quote the `brain due` line and tell them `/config` changes it, or `/agent-factory:learn` runs it now.
 - When the brain reports, tell the user each lesson that is now in force, in one line each, and each proposed lesson that waits for their answer. They answer with `/agent-factory:brain`. Never accept, edit or forget a lesson for them from here.
 
 ## Boundaries

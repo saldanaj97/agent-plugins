@@ -21,6 +21,12 @@ def main():
         return
     from agent_factory import api
 
+    try:
+        # The brain_runs option reaches hooks only; record it so the chief's CLI sees a
+        # change made in /config during the session.
+        api.record_brain_runs()
+    except Exception:
+        pass
     key = registered_project(api, data.get("cwd"))
     if not key:
         return
