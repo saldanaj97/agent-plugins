@@ -107,11 +107,70 @@ class StatedRuleTest(CaptureTestCase):
 
 
 class SubagentReportTest(CaptureTestCase):
-    def stop(self, agent_type, report):
-        r = self.run_hook("capture_subagent.py", {
-            "hook_event_name": "SubagentStop", "agent_type": agent_type, "agent_id": "a1",
-            "last_assistant_message": report, "cwd": str(self.root), "session_id": "s1"})
+    def stop(self, agent_type, report, agent_id="a1", background=None):
+        payload = {
+            "hook_event_name": "SubagentStop", "agent_type": agent_type, "agent_id": agent_id,
+            "last_assistant_message": report, "cwd": str(self.root), "session_id": "s1"}
+        if background is not None:
+            # background_tasks as Claude Code sends it: the whole session's in-flight work.
+            payload["background_tasks"] = [
+                {"id": i, "type": "subagent", "status": "running", "description": "task",
+                 "agent_type": "agent-factory:worker-implementer"} for i in background]
+        r = self.run_hook("capture_subagent.py", payload)
         self.assertEqual(r.returncode, 0, r.stderr)
+
+    def spawn(self, parent, child, agent_type="agent-factory:lead-eng", is_async=True):
+        """A role's Agent call, as PostToolUse sees it inside that role."""
+        response = {"agentId": child, "description": "Add README line"}
+        if is_async:
+            response.update({"isAsync": True, "status": "async_launched"})
+        r = self.run_hook("capture_subagent.py", {
+            "hook_event_name": "PostToolUse", "tool_name": "Agent", "agent_type": agent_type,
+            "agent_id": parent, "tool_input": {"subagent_type": "agent-factory:worker-implementer"},
+            "tool_response": response, "cwd": str(self.root), "session_id": "s1"})
+        self.assertEqual(r.returncode, 0, r.stderr)
+
+    def reports(self, agent_id):
+        return [e["text"] for e in self.kinds("subagent_report") if e["meta"].get("agent_id") == agent_id]
+
+    def test_turn_that_ends_while_its_worker_runs_is_not_the_report(self):
+        # The dry run: lead-eng ended a turn while its implementer ran, then resumed.
+        self.spawn("lead1", "impl1")
+        self.stop("agent-factory:lead-eng", "Waiting for the implementer's receipt.",
+                  agent_id="lead1", background=["lead1", "impl1"])
+        self.assertEqual(self.reports("lead1"), [])
+        self.stop("agent-factory:worker-implementer", "Committed.", agent_id="impl1",
+                  background=["lead1", "impl1"])
+        self.stop("agent-factory:lead-eng", "The README line is committed.",
+                  agent_id="lead1", background=["lead1"])
+        self.assertEqual(self.reports("lead1"), ["The README line is committed."])
+        self.assertEqual(self.reports("impl1"), ["Committed."])
+
+    def test_another_leads_live_worker_does_not_hold_a_report(self):
+        self.spawn("lead1", "impl1")
+        self.spawn("lead2", "impl2")
+        self.stop("agent-factory:lead-eng", "Lead 1 done.", agent_id="lead1",
+                  background=["lead1", "lead2", "impl2"])
+        self.assertEqual(self.reports("lead1"), ["Lead 1 done."])
+
+    def test_a_worker_resumed_with_sendmessage_holds_the_next_report_too(self):
+        self.spawn("lead1", "impl1")
+        self.stop("agent-factory:lead-eng", "Round 1 done.", agent_id="lead1", background=["lead1"])
+        # Second round: the lead resumes the same worker, with no new Agent call.
+        self.stop("agent-factory:lead-eng", "Waiting on the fix.", agent_id="lead1",
+                  background=["lead1", "impl1"])
+        self.stop("agent-factory:lead-eng", "Round 2 done.", agent_id="lead1", background=["lead1"])
+        self.assertEqual(self.reports("lead1"), ["Round 1 done.", "Round 2 done."])
+
+    def test_without_background_tasks_the_report_is_recorded(self):
+        self.spawn("lead1", "impl1")
+        self.stop("agent-factory:lead-eng", "Waiting for the implementer's receipt.", agent_id="lead1")
+        self.assertEqual(len(self.reports("lead1")), 1)
+
+    def test_a_foreground_child_is_not_tracked(self):
+        self.spawn("lead1", "impl1", is_async=False)
+        self.stop("agent-factory:lead-eng", "Done.", agent_id="lead1", background=["lead1", "impl1"])
+        self.assertEqual(self.reports("lead1"), ["Done."])
 
     def test_brain_report_is_not_recorded(self):
         self.stop("agent-factory:brain", "Wrote 2 lessons.")
