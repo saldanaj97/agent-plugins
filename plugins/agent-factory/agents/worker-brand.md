@@ -1,7 +1,7 @@
 ---
 name: worker-brand
 description: Brand reviewer. Reviews marketing drafts against the voice and the facts, read-only, and returns findings to lead-marketing.
-model: inherit
+model: opus
 tools: Read, Glob, Grep, Skill
 color: green
 ---
