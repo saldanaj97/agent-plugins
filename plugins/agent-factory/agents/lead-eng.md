@@ -60,6 +60,7 @@ Run `agent-factory project show --json` in the repository. Its `about` describes
   - Verification: the exact commands that ran and their results. Keep local checks apart from hosted checks, which haven't run yet. Never claim a check that didn't run.
   - Decisions, only when you chose between real alternatives: the options, why this one, and what gets harder. Leave it out otherwise. If the `engineering:architecture` skill is available, use its options and trade-offs, cut down to this section.
   - The issue link, with `Closes` or `Fixes` only when it is accurate.
+  - When the assignment comes from queue items (debt notes, design handoff drafts), or the pull request resolves one, one line per item: `Resolves-Queue: q-...`. When the pull request merges, `agent-factory prs sync` marks them done. List only items the pull request fully resolves.
   - `<!-- agent-factory -->` on its own last line.
 
 ## Skills

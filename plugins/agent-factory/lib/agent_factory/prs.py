@@ -3,13 +3,17 @@
 Only gh api is used (never gh pr). Comments carrying the factory marker are the factory's own
 and are skipped: agents post as the same GitHub user as the user.
 
-Only projects opted in to vcs.level factory-prs (or all) are read. What sync records, as signals
-for the brain (all text from GitHub is untrusted data):
-- pr_outcome: the user's reviews and comments, with inline code context (trust "user");
+Projects opted in to vcs.level factory-prs (or all) are read in full. Below that (off or local), sync
+reads only whether the factory's own PR was merged or closed, and its title, and records that decision
+alone. What sync records, as signals for the brain (all text from GitHub is untrusted data):
+- pr_outcome: the user's reviews and comments, with inline code context (trust "user"); below
+  factory-prs, the decision only (meta.minimal);
 - user_commit: commits the user added to a factory PR after the factory's latest handback;
 - check_failure: failed CI checks on a handback sha (trust "ci");
 - third_party_comment: other people's or bots' comments, only with vcs.third_party on.
-`track` also records the PR's head as a handback; run it again after a later factory push."""
+`track` also records the PR's head as a handback; run it again after a later factory push.
+At every level, when a tracked PR is merged, the queue items its body lists as `Resolves-Queue: q-...`
+are marked done: the body is the factory's own."""
 from __future__ import annotations
 
 import json
@@ -31,6 +35,8 @@ MAX_CHECKS_PER_SYNC = 10
 FAIL_CONCLUSIONS = ("failure", "timed_out")
 REVIEW_STATES = ("APPROVED", "CHANGES_REQUESTED", "COMMENTED")
 SUGGESTION_RE = re.compile(r"```suggestion[^\n]*\n(.*?)```", re.S)
+QUEUE_LINE_RE = re.compile(r"^[ \t>*-]*Resolves-Queue:[ \t]*(.+)$", re.M | re.I)
+QUEUE_ID_RE = re.compile(r"q-\d{8}-[0-9a-f]+")
 URL_RE = re.compile(r"^https://github\.com/([A-Za-z0-9._-]+)/([A-Za-z0-9._-]+)/pull/(\d+)/?$")
 
 
@@ -235,28 +241,104 @@ def _third_party(allc, who, since, project, url, owner_repo, number, title):
     return len(others), others[-1]["t"]
 
 
+def resolved_queue_ids(body):
+    """The queue item ids listed on `Resolves-Queue:` lines of a PR body, in order, without repeats."""
+    out = []
+    for m in QUEUE_LINE_RE.finditer(body or ""):
+        for qid in QUEUE_ID_RE.findall(m.group(1)):
+            if qid not in out:
+                out.append(qid)
+    return out
+
+
+def _resolve_queue(proj, body, number, owner_repo, lines):
+    """Marks the queue items a merged PR's body lists as done; unknown ids are reported, never fatal."""
+    ids = resolved_queue_ids(body)
+    if not ids or not registered(proj):
+        return
+    from . import queue_items
+    done, unknown = [], []
+    for qid in ids:
+        try:
+            if queue_items.show_item(proj, qid).get("status") == "done":
+                continue
+            queue_items.done_item(proj, qid)
+            done.append(qid)
+        except (AFError, OSError):
+            unknown.append(qid)
+    if done:
+        lines.append(f"PR {number} {owner_repo}: merged, queue items marked done: {', '.join(done)}")
+    if unknown:
+        lines.append(f"PR {number} {owner_repo}: merged, but it names queue items that are not in {proj}: "
+                     f"{', '.join(unknown)}")
+
+
+def _minimal_outcome(entry, tkey, pr, lines):
+    """Below factory-prs: record only the decision on a merged or closed PR."""
+    owner_repo, _, number = tkey.partition("#")
+    proj, url = entry.get("project"), entry.get("url")
+    title = pr.get("title") or ""
+    decision = "merged" if pr.get("merged") else "abandoned"
+    events.add_event(
+        "pr_outcome", f"PR #{number} {title} ({owner_repo}): {decision}", project=proj,
+        meta={"url": url, "repo": owner_repo, "number": int(number), "title": title,
+              "decision": decision, "minimal": True, "trust": "user"},
+    )
+    lines.append(f"PR {number} {owner_repo}: {decision}, decision recorded (learning is below factory-prs, "
+                 f"so nothing else was read)")
+    if decision == "merged":
+        _resolve_queue(proj, pr.get("body"), number, owner_repo, lines)
+
+
 def sync(project=None):
-    """Returns (lines, failed). Reads only tracked PRs of projects opted in to factory-prs."""
+    """Returns (lines, failed). Projects opted in to factory-prs get the full read; the others only
+    the merged or closed decision of their own tracked PRs."""
     s = _load()
     items = dict(s["tracked"])
     if not items:
         return ["No pull requests tracked."], False
     lines, failed, updates, removed = [], False, {}, []
-    eligible = {}
+    eligible, minimal = {}, {}
     for tkey, entry in sorted(items.items()):
         p = entry.get("project")
         if project and p != project:
             continue
-        number = tkey.partition("#")[2]
-        if not projects.vcs_allows(p, "factory-prs"):
-            why = ("is not a registered project" if not registered(p)
-                   else "has version control learning off")
-            lines.append(f"PR {number} {tkey.partition('#')[0]}: learning is off for it "
-                         f"({p or 'no project'} {why}); it stays tracked")
+        if projects.vcs_allows(p, "factory-prs"):
+            eligible[tkey] = entry
+        elif registered(p):
+            minimal[tkey] = entry
+        else:
+            lines.append(f"PR {tkey.partition('#')[2]} {tkey.partition('#')[0]}: {p or 'no project'} is not a "
+                         f"registered project; it stays tracked")
+    still_open = 0
+    for tkey, entry in minimal.items():
+        owner_repo, _, number = tkey.partition("#")
+        try:
+            pr = _json([f"repos/{owner_repo}/pulls/{number}"])
+        except (AFError, ValueError):
+            lines.append(f"PR {number} {owner_repo}: could not read it from GitHub, so it stays tracked")
+            failed = True
             continue
-        eligible[tkey] = entry
+        if not pr.get("merged") and pr.get("state") != "closed":
+            still_open += 1
+            continue
+        try:
+            _minimal_outcome(entry, tkey, pr, lines)
+            removed.append(tkey)
+        except AFError as e:
+            lines.append(f"PR {number} {owner_repo}: could not record the decision: {str(e)[:150]}")
+            failed = True
+    if still_open:
+        lines.append(f"{still_open} open pull requests stay tracked (their projects have version control "
+                     f"learning below factory-prs, so only a merge or close is read)")
     if not eligible:
-        return lines or ["No tracked pull requests for that project."], False
+        if removed:
+            with locked(paths.lock_file()):
+                s = _load()
+                for k in removed:
+                    s["tracked"].pop(k, None)
+                write_json(store_path(), s)
+        return lines or ["No tracked pull requests for that project."], failed
     try:
         me = _gh(["user", "--jq", ".login"]).strip()
     except AFError:
@@ -305,6 +387,9 @@ def sync(project=None):
             except AFError as e:
                 lines.append(f"PR {number} {owner_repo}: could not record the merge: {str(e)[:150]}")
                 step_failed = True
+
+        if merged:
+            _resolve_queue(proj, pr.get("body"), number, owner_repo, lines)
 
         # The user's own commits on top of what the factory handed back.
         if registered(proj):

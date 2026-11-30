@@ -49,7 +49,7 @@ Each worker ends with a receipt: what it completed, what it changed, how it veri
 
 ## How it learns
 
-Hooks record signals as you work: your prompts, rules you state ("always...", "never...", "from now on..."), each role's final report, tool calls that were denied (by auto mode, or reported by the role that was denied), and the outcome of tracked pull requests. No hook reports a "No" at a permission prompt, so each role names the calls that were denied in its report. Saying the rule out loud ("always ask before pushing") is still the surest way to teach it. The brain agent reads these signals and writes lessons: one-line rules with a reason. When a role starts, the lessons that apply to it and to the current project are added to its context.
+Hooks record signals as you work: your prompts, rules you state ("always...", "never...", "from now on..."), each role's final report, tool calls that were denied (by auto mode, or reported by the role that was denied), and the outcome of tracked pull requests (for a project that hasn't opted in to version control learning, only whether you merged or closed the factory's own pull request). No hook reports a "No" at a permission prompt, so each role names the calls that were denied in its report. Saying the rule out loud ("always ask before pushing") is still the surest way to teach it. The brain agent reads these signals and writes lessons: one-line rules with a reason. When a role starts, the lessons that apply to it and to the current project are added to its context.
 
 Lessons have a trust level:
 
@@ -66,8 +66,8 @@ The factory can also learn from a project's history: what you change in its work
 
 | Level | Reads |
 | --- | --- |
-| `off` (default) | Nothing |
-| `local` | Git history in your clone: commits you add on top of the factory's work, and reverts or quick fixes after it merged. Needs no GitHub |
+| `off` (default) | Nothing from your history. For the pull requests the factory opened it only notes whether you merged or closed them (and their title), not your comments, commits or checks |
+| `local` | The same, plus git history in your clone: commits you add on top of the factory's work, and reverts or quick fixes after it merged. Needs no GitHub |
 | `factory-prs` | Also, on pull requests the factory opened: your review comments with the file and code they were on, how many rounds of changes you asked for, commits you pushed before merging, and checks that failed on the factory's pushes. Needs `gh` |
 | `all` | Also your reviews of pull requests the factory didn't open (yours and others'), issues you closed as not planned, and bugs traced back to factory work |
 
@@ -109,10 +109,12 @@ Linear needs the Linear tools in your session (for example its MCP server); `git
 Whatever needs your attention outside the tracker goes to the review queue: drafts from marketing and design, release check results, incidents and notes. Ask the chief "what is waiting for me?", or use the command:
 
 ```sh
-agent-factory queue list          # open items for this project
+agent-factory queue list          # open items for this project, with each item's age (8d)
 agent-factory queue show <id>
 agent-factory queue done <id>     # you have dealt with it
 ```
+
+A pull request the factory opens lists the queue items it resolves as `Resolves-Queue: q-...` lines in its description. When you merge it, `agent-factory prs sync` marks those items done, so the queue doesn't keep notes that are already fixed.
 
 ## Where data lives
 
@@ -159,7 +161,7 @@ The plugin puts `agent-factory` on the Bash tool's PATH, so roles and your sessi
 | `lesson add\|set\|accept\|forget\|promote` | Changes lessons. `accept`, `forget` and making a lesson active need your own session |
 | `context --role <role>` | The lesson text a role receives when it starts |
 | `queue list\|show\|add\|done` | The review queue |
-| `prs track\|list\|sync` | Pull requests the factory opened, and their outcome (sync reads only opted-in projects) |
+| `prs track\|list\|sync` | Pull requests the factory opened, and their outcome (below `factory-prs` sync reads only whether they were merged or closed); a merged pull request marks its `Resolves-Queue:` items done |
 | `vcs sync\|handback\|show` | Learning from version control: read what is new, record a handback, show the project's setting |
 | `events pending` | Signals the brain hasn't read yet |
 | `worktrees clean` | Removes finished implementer worktrees |
@@ -195,7 +197,7 @@ Restart Claude Code after updating. Updates never touch the data folder.
 - **Roles don't get my lessons.** Run `agent-factory paths` in the repository: `registered` must be `True`. Then run `agent-factory context --role lead-eng` to see the text that role receives. Lessons with status `proposed` or `retired` are not applied.
 - **A rule I stated didn't become a lesson.** At session start, the factory starts the brain in the background when 15 or more signals are waiting or it hasn't run for a day. Run `/agent-factory:learn` to process them now, or use `/agent-factory:remember` to add the rule at once.
 - **`agent-factory: command not found`.** Use `"$AGENT_FACTORY_BIN/agent-factory"`, or restart the session so the plugin's `bin` folder is on the PATH.
-- **Pull request outcomes aren't recorded.** Version control learning is off by default: `agent-factory vcs show` prints the project's level. `factory-prs` and `all` need `gh` signed in (`gh auth status`).
+- **Pull request outcomes aren't recorded.** Syncing them needs `gh` signed in (`gh auth status`). Only merge or close is read until you set `factory-prs` or `all`: `agent-factory vcs show` prints the project's level.
 - **Something else.** `agent-factory doctor` checks the machine; `/agent-factory:setup` shows the project as registered.
 
 ## License

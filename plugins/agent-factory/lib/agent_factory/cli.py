@@ -374,11 +374,13 @@ def cmd_queue(a):
         return 0
     if a.qcmd == "list":
         items = queue_items.list_items(project, include_done=a.all)
+        for i in items:
+            i["age"] = queue_items.age_label(i.get("created"))
         if a.json:
             _json(items)
         else:
             for i in items:
-                _out(f"{i['id']}  {i.get('status'):<5} {i.get('kind'):<8} {i.get('title')}")
+                _out(f"{i['id']}  {i.get('status'):<5} {i.get('kind'):<8} {i['age']:<4} {i.get('title')}")
         return 0
     if a.qcmd == "show":
         i = queue_items.show_item(project, a.id)
@@ -633,7 +635,8 @@ def build_parser():
     x.add_argument("url")
     prs_.add_parser("list")
     x = prs_.add_parser("sync", help="record merges, closes and the user's new comments as pr_outcome events "
-                                    "(projects opted in to vcs.level factory-prs or all only)")
+                                    "(below vcs.level factory-prs only the merge or close), and mark the "
+                                    "queue items a merged PR resolves as done")
     x.add_argument("--project", help="only this project's pull requests")
 
     vp = sub.add_parser("vcs", help="learn from version control history (opt-in per project: vcs.level)")
