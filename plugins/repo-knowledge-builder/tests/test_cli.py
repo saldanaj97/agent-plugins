@@ -141,6 +141,11 @@ class Rounds(Scratch):
         self.rkb(wt, "prepare", "60")
         self.assertTrue((self.data / "records" / "widget" / "branch-pre.json").exists())
 
+    def test_sha_of_branch_head_is_named_by_branch(self):
+        wt, sha = self.branch("named", ["lib.py"])
+        self.rkb(wt, "bypass", sha)
+        self.assertTrue((self.data / "records" / "widget" / "branch-named.md").exists())
+
     def test_sha_targets_get_their_own_record(self):
         self.rkb(self.main, "bypass", "origin/main", str(self.main))
         head = git(self.main, "rev-parse", "origin/main")

@@ -265,7 +265,8 @@ class ReviewRegressions(Scratch):
 
     def test_no_false_blocks(self):
         for cmd in ["gh pr merge --help", "gh pr create -h", "git commit -m 'fix rkb gate bypass'",
-                    "grep -rn rkb-quiz .", "sed -n '/gh pr merge/p' README.md", "ls .git/rkb-quiz/passes"]:
+                    "grep -rn rkb-quiz .", "sed -n '/gh pr merge/p' README.md", "ls .git/rkb-quiz/passes",
+                    "git -C . diff HEAD~1 HEAD -- .claude/repo-knowledge-builder.json .claude/settings.json"]:
             self.assertEqual(self.hook(self.wt, cmd)[0], ALLOW, cmd)
 
     def test_settings_and_plugin_disable_are_guarded(self):

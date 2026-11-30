@@ -35,6 +35,16 @@ def _root(path=None):
     return root
 
 
+def _protected(root):
+    """Long-lived branches; a record named after one would mix unrelated commits."""
+    try:
+        rc = config.load(root)
+        names = set(rc["protected_branches"]) if rc.enabled else set()
+    except config.ConfigError:
+        names = set()
+    return names | {"main", "master", "develop"}
+
+
 def _target(root, ref, base=None):
     """A gate.Target for a PR number, PR URL, sha or ref."""
     if ref and gitx.pr_url_parts(ref):
@@ -45,10 +55,13 @@ def _target(root, ref, base=None):
     if not sha:
         raise SystemExit(_die(f"Cannot resolve '{ref}' to a commit or PR in {root}."))
     branch = None
+    current = gitx.git(root, "branch", "--show-current") or None
     if not ref or ref == "HEAD":
-        branch = gitx.git(root, "branch", "--show-current") or None
+        branch = current
     elif gitx.rev(root, f"refs/heads/{ref}"):
         branch = ref
+    elif current and gitx.rev(root, "HEAD") == sha and current not in _protected(root):
+        branch = current  # a sha that is this branch's head: name the record by the branch
     base = base or gitx.default_base_ref(root)
     t = gate.Target(sha=sha, what=ref or "HEAD", branch=branch, base=base)
     # Use the PR for this branch when there is one, so the record is named by PR number.
