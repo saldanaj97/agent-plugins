@@ -16,6 +16,8 @@ import re
 from . import cmdparse, config
 
 _SETTINGS = re.compile(r"\.claude/settings(\.local)?\.json$")
+# Pointing rkb at another data dir would let it grade from a hand-written answer log.
+_DATA_ENV = re.compile(r"\b(RKB_DATA_DIR|XDG_DATA_HOME)\s*=")
 READ_ONLY = {"grep", "egrep", "fgrep", "rg", "ag", "ls", "cat", "head", "tail", "wc", "less", "more",
              "stat", "file", "jq", "echo", "printf", "true", ":", "cd", "pwd", "diff", "rkb"}
 
@@ -72,6 +74,22 @@ def _git_read(argv):
     return k < len(argv) and argv[k] in GIT_READS
 
 
+def _plugin_lines(text):
+    return sorted(line.strip() for line in (text or "").splitlines() if config.PLUGIN_NAME in line)
+
+
+def _touches_plugin_entry(path, tool_name, tool_input):
+    """True when the edit adds, removes or changes a line that names this plugin."""
+    if tool_name == "Write":
+        return _plugin_lines(_settings_text(path)) != _plugin_lines(tool_input.get("content"))
+    edits = tool_input.get("edits") if isinstance(tool_input.get("edits"), list) else [tool_input]
+    for e in edits:
+        if isinstance(e, dict) and (config.PLUGIN_NAME in str(e.get("old_string", ""))
+                                    or config.PLUGIN_NAME in str(e.get("new_string", ""))):
+            return True
+    return False
+
+
 def _settings_text(path):
     try:
         with open(os.path.expanduser(path), encoding="utf-8") as f:
@@ -87,6 +105,8 @@ def check(tool_name, tool_input):
         cmd = str(tool_input.get("command") or "")
         if "rkb" in cmd or any(m in cmd for m in _markers()) or config.PLUGIN_NAME in cmd:
             cmds = _simple_commands(cmd)
+            if "rkb" in cmd and _DATA_ENV.search(cmd):
+                return "Run rkb without overriding RKB_DATA_DIR or XDG_DATA_HOME; it must use the real quiz data."
             if any(_runs_bypass(w) for w in cmds):
                 return (f"Only the user can bypass the PR quiz. Ask them to type /{config.PLUGIN_NAME}:bypass "
                         "(optionally with a PR number). Never run the bypass yourself.")
@@ -109,10 +129,6 @@ def check(tool_name, tool_input):
         real = os.path.realpath(os.path.expanduser(path)) if path else ""
         if path and (f"/{config.STORE_DIRNAME}/" in real or real.startswith(os.path.realpath(config.data_dir()) + os.sep)):
             return "That file belongs to the PR quiz's pass store or data. Only rkb writes it."
-        if _SETTINGS.search(path):
-            text = " ".join(str(tool_input.get(k) or "") for k in ("content", "new_string", "old_string"))
-            text += " ".join(str(e.get("new_string", "")) + str(e.get("old_string", ""))
-                             for e in tool_input.get("edits") or [] if isinstance(e, dict))
-            if config.PLUGIN_NAME in text or config.PLUGIN_NAME in _settings_text(path):
-                return "Do not change Claude settings that enable or disable the PR quiz plugin."
+        if _SETTINGS.search(path) and _touches_plugin_entry(path, tool_name, tool_input):
+            return "Do not change Claude settings that enable or disable the PR quiz plugin."
     return None

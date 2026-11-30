@@ -274,6 +274,17 @@ class ReviewRegressions(Scratch):
         (self.main / ".claude" / "settings.json").write_text('{"enabledPlugins": {"repo-knowledge-builder@m": true}}')
         self.assertEqual(self.tool_hook("Write", {"file_path": str(self.main / ".claude/settings.json"), "content": "{}"})[0], BLOCK)
         self.assertEqual(self.hook(self.main, "claude plugin disable repo-knowledge-builder@m")[0], BLOCK)
+        # Unrelated edits to a settings file that names the plugin still work.
+        self.assertEqual(self.tool_hook("Edit", {"file_path": str(self.main / ".claude/settings.json"),
+                                                 "old_string": "{", "new_string": '{"hooks": {},'})[0], ALLOW)
+        self.assertEqual(self.tool_hook("Write", {"file_path": str(self.main / ".claude/settings.json"),
+                                                  "content": '{"hooks": {},\n"enabledPlugins": {"repo-knowledge-builder@m": true}}'})[0], ALLOW)
+
+    def test_rkb_cannot_be_pointed_at_another_data_dir(self):
+        for cmd in ["RKB_DATA_DIR=/tmp/x rkb record --round-file r.json",
+                    "export XDG_DATA_HOME=/tmp/y; rkb record --round-file r.json",
+                    "env RKB_DATA_DIR=/tmp/x rkb record --round-file r.json"]:
+            self.assertEqual(self.hook(self.main, cmd)[0], BLOCK, cmd)
 
     def test_renamed_code_into_docs_is_not_skipped(self):
         git(self.main, "mv", "app.py", "docs-app.md")

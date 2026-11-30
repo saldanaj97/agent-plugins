@@ -52,6 +52,13 @@ class Rounds(Scratch):
         self.assertIn("## Study next", md)
         self.assertIn("R1 Q3", md)
 
+    def test_notion_option_adds_filing_line(self):
+        self.rkb(self.wt, "prepare", "42")
+        self.answer({"N1?": "B", "N2?": "B", "N3?": "B"})
+        rf = self.write_json("round.json", {"sha": self.sha, "questions": [q("N1?"), q("N2?"), q("N3?")]})
+        code, out = self.rkb(self.wt, "record", "--round-file", str(rf), env={"RKB_NOTION_DATA_SOURCE": "collection://abc"})
+        self.assertIn("Notion: file this round in the Notion data source collection://abc", out)
+
     def test_failing_round_keeps_the_gate_closed_and_retake_needs_fresh_questions(self):
         code, out = self.round([q("Q one?"), q("Q two?"), q("Q three?")], ["A", IDK, "B"])
         self.assertEqual(code, 0, out)
