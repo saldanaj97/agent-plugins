@@ -6,7 +6,7 @@ Anything the gate cannot resolve in an enabled repo blocks.
 """
 
 import os
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import Optional
 
 from . import cmdparse, config, gitx, globs, store
@@ -30,7 +30,6 @@ class Target:
     title: Optional[str] = None
     files: Optional[list] = None   # None = unknown
     lines: Optional[int] = None    # None = unknown
-    extra: dict = field(default_factory=dict)
 
     def as_dict(self):
         return {"sha": self.sha, "what": self.what, "pr": self.pr, "branch": self.branch,

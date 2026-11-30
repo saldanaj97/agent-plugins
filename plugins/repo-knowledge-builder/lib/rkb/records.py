@@ -5,7 +5,6 @@ Files: <records dir>/<repo>/pr-<n>.{json,md}, or branch-<name>.{json,md} before 
 rendered from it on every write.
 """
 
-import json
 import os
 import re
 from datetime import date
@@ -243,6 +242,3 @@ def all_records():
                     out.append(r)
     return out
 
-
-def dumps(obj):
-    return json.dumps(obj, indent=2)

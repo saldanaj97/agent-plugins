@@ -305,7 +305,7 @@ def _strip_prefix(words):
     return words[i:]
 
 
-def _parse_gh(words, kind_hint=None):
+def _parse_gh(words):
     """(kind, selector, repo, head, base) from gh's argv after `gh`, or None."""
     pos, i = [], 0
     while i < len(words) and len(pos) < 2:
