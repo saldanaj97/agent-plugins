@@ -58,6 +58,8 @@ Each agent costs time, tokens and a notice in the chief's session, so lead-eng s
   - Turn it off for every session with the plugin's `team_panel` option (`/config`).
   - `/agent-factory:panel on`, `off` or `pane` changes it for the current session; with no argument it says whether it is on.
   - It needs Claude Code 2.1.287 or later, and doesn't draw under `claude -p`, `--bare`, `--safe-mode` or `disableAllHooks`.
+  - Only one agent list shows at a time: while the team panel is on, the rows of Claude Code's own agent list (under the prompt, the desktop app's Background tasks, VS Code's running subagents) are hidden. They come back when you turn the panel off. A hidden agent still appears in Claude Code's full agent list.
+- **Leads, workers and the brain are subagents, never teammates.** The factory starts them without a `name`, because with agent teams on (`CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS=1`) a named agent starts as a teammate, and a teammate gets no learned preferences, its report isn't recorded and the guard doesn't cover it. A hook refuses an Agent call that names a factory agent. The chief reaches a lead again with SendMessage to the agent ID its Agent call returned.
 
 Each worker ends with a receipt: what it completed, what it changed, how it verified it, and what remains. Domain skills from Anthropic's knowledge-work plugins (engineering, design, marketing, product management) are used when installed.
 

@@ -10,6 +10,10 @@ import type { Member } from '../types'
 // line. The desktop app and VS Code also get it as a side pane. The plugin option
 // team_panel turns it on or off for every session; /agent-factory:panel on|off|pane
 // overrides that for the current one.
+//
+// One agent list at a time: while the team panel shows, the built-in agent list's rows
+// are hidden (AgentRow isHidden), and they come back when the panel is off. A hidden
+// row stays in Claude Code's full agent list.
 
 const PANE = 'team'
 const PREFIX = 'agent-factory:'
@@ -113,6 +117,13 @@ function plural(n: number, word: string) {
 async function isOn($: EngineInterface, defaultOn: boolean) {
   const o = await read($, override)
   return o === 'on' ? true : o === 'off' ? false : defaultOn
+}
+
+// The panel shows when it is on and there is a chief or a team to show: the same test
+// the AbovePrompt hook uses.
+async function panelShowing($: EngineInterface, defaultOn: boolean) {
+  if (!(await isOn($, defaultOn))) return false
+  return (await read($, chiefActive)) || (await read($, team)).length > 0
 }
 
 async function refresh($: EngineInterface) {
@@ -251,6 +262,15 @@ export const register: Register = (on, options) => {
         {rows($, e, list, now)}
       </Box>
     )
+  })
+
+  // Only one agent list on screen: hide the built-in one's rows while the team panel
+  // shows, and leave them as the person's settings have them otherwise.
+  on('ui.render', { component: 'AgentRow' }, async ($, e, next) => {
+    if (!(await panelShowing($, defaultOn))) {
+      return next(e)
+    }
+    return next({ ...e, props: { ...e.props, isHidden: true } })
   })
 
   on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {

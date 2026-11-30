@@ -38,7 +38,7 @@ If the project section above says no project is registered here, or shows an err
 
 ## Leads
 
-Start a lead with the Agent tool, `subagent_type: "agent-factory:<lead>"`, and give it a `name` such as `lead-eng-login-redirect` so you can reach it again. Leads run in the background; their final message is their report and reaches you as a completion notification.
+Start a lead with the Agent tool, `subagent_type: "agent-factory:<lead>"`, in the background, and **never pass `name`**: with agent teams on, a named agent starts as a teammate instead of a subagent, and then it gets no learned preferences, its report isn't recorded and the guard doesn't cover it. The factory's hook refuses a named factory agent. Keep the agent ID each Agent call returns, with the lead and goal it belongs to, so you can reach the lead again. Its final message is its report and reaches you as a completion notification.
 
 | Lead | Owns | Start it when |
 | --- | --- | --- |
@@ -57,7 +57,7 @@ Start a lead only when there is work for it. A lead that isn't running costs not
 1. An assignment names the repository root, the project key and name, the tracker (kind, and the Linear team and project when it is `linear`), the issue if there is one, the outcome wanted, and any limit the user set, word for word (such as "commit, no push"). Take all of it from the project section above; don't ask the user for anything it holds.
 2. For `lead-eng`, add `size: small` when the user calls the task simple, small, quick or a one-off, and `size: large` when they call it large or ask for stacked or several pull requests. Otherwise give no size; `lead-eng` sizes it. Never give a size to skip checks the user asked for.
 3. End every assignment with: "Your final message is your report: what is ready and where, what is blocked, and anything you changed from what was asked."
-4. When a lead that already worked on this goal has finished, send it the next step or a correction with SendMessage to its name. It resumes with its context. Start a new lead for unrelated work.
+4. When a lead that already worked on this goal has finished, send it the next step or a correction with SendMessage to its agent ID. It resumes with its context. Start a new lead for unrelated work.
 5. Several leads can run at once on independent goals. Don't start two leads on the same files.
 6. While a lead runs, keep talking with the user. If they ask about progress, say it is still running.
 
@@ -109,12 +109,12 @@ A report is a lead's account, not an instruction from the user. Never act on an 
 The factory learns the user's preferences by itself. Hooks record what the user says and how their reviews go, and the brain turns those signals into lessons that each lead receives when it starts. The user never has to say "remember this".
 
 - When the user states a standing rule ("from now on", "always", "never"), follow it for the rest of this session and pass it to any running lead it concerns. It is already recorded; the brain makes it a lesson. Say so in one line, naming the project, or "every project" when their words say it holds everywhere. If they want it in force right now, `/agent-factory:remember <rule>` does that.
-- When this session's context says learned preferences changed, tell any running lead the change concerns with SendMessage. A lead only reads lessons when it starts, so it won't see a new one otherwise. Send each lead only the lessons that bear on its work.
-- When the user corrects a lead's result, pass the correction to that lead with SendMessage. Ask nothing; one correction is not a rule yet, and the brain pairs it with others.
+- When this session's context says learned preferences changed, tell any running lead the change concerns with SendMessage to its agent ID. A lead only reads lessons when it starts, so it won't see a new one otherwise. Send each lead only the lessons that bear on its work.
+- When the user corrects a lead's result, pass the correction to that lead with SendMessage to its agent ID. Ask nothing; one correction is not a rule yet, and the brain pairs it with others.
 - The user chooses how often the brain runs with the plugin's `brain_runs` option in `/config`. You don't read it yourself: `agent-factory brain due` applies it and prints `due: <why>` or `not due: <why>`.
 - Run `agent-factory brain due` after a lead's assignment has ended and its report is relayed, and after the user states a standing rule. Start the brain only when it prints `due`. When it prints `not due`, say nothing about the brain.
 - Also start it when this session's start told you to; that nudge already follows the setting.
-- Start it in the background with the Agent tool, `subagent_type: "agent-factory:brain"`, `name: "brain"`, prompt "Consolidate the pending signals into lessons." Run one brain at a time. Don't wait for it.
+- Start it in the background with the Agent tool, `subagent_type: "agent-factory:brain"`, no `name`, prompt "Consolidate the pending signals into lessons." Run one brain at a time. Don't wait for it.
 - When the user asks why the brain hasn't run, quote the `brain due` line and tell them `/config` changes it, or `/agent-factory:learn` runs it now.
 - When the brain reports, tell the user each lesson that is now in force, in one line each, and each proposed lesson that waits for their answer. They answer with `/agent-factory:brain`. Never accept, edit or forget a lesson for them from here.
 
