@@ -1,0 +1,118 @@
+"""Capture hooks: what counts as the user's prompt, which reports are kept, and the stated-rule detector.
+
+Prompt texts are shortened paraphrases of real logged signals.
+"""
+from helpers import FactoryTestCase
+
+# Prompts that state a rule for future work: must produce a stated_rule_candidate.
+RULES = [
+    "lets avoid ci on github actions and circleci for now. if anything we may end up self hosting runners",
+    "we can have tests and linters run locally but make sure to run /prune-tests after writing tests, "
+    "then automatically fixing any recommendations",
+    "lets go ahead and do 2 and 3. lets make sure we are using python virtual environments (preferably venv "
+    "since i believe that is what i have installed already) so that we do not start adding things globally",
+    "make sure that you always use named exports",
+    "we should always add a changelog entry",
+    "don't ever force push to main",
+    "from now on, run the linter before committing",
+]
+# Task instructions, questions and answers: must stay unflagged.
+TASKS = [
+    "do the one off fix, commit, and push",
+    "revert client.ts",
+    "merge if ci is green",
+    "merge pr 26 for me if ci is green",
+    "ship it",
+    "go ahead and push directly to develop as well since they are just docs changes",
+    "can you summarize the changes that were made",
+    "if the iphone se fix is a global change that would also improve/prevent future issues, go ahead and fix it",
+    "we can go with the pipeline design for the icon. since this is only going to be on iOS make sure that you "
+    "figure out what is required in terms of icons and then we can go from there.",
+    "go with option b for the ui. when it comes to the icon i can probably build it myself",
+    "skip the quiz for this project since its just a personal project for now",
+    "lets see what the classic icon set looks like. i just want to be sure i still get the glass effect",
+    "use the advisor to make one more pass and give us the final recommended plan",
+    "i am not sure where they would be. take a look for me",
+    "yes",
+    "push",
+    "make sure this passes before you push",
+    "make sure the build is green",
+    "lets avoid that here, it is broken",
+]
+
+
+class CaptureTestCase(FactoryTestCase):
+    def setUp(self):
+        super().setUp()
+        self.root = self.make_repo()
+        self.key = self.register(self.root)
+
+    def prompt(self, text):
+        r = self.run_hook("capture_prompt.py", {"prompt": text, "cwd": str(self.root), "session_id": "s1"})
+        self.assertEqual(r.returncode, 0, r.stderr)
+
+    def kinds(self, kind):
+        return [e for e in self.events(self.key) if e["kind"] == kind]
+
+
+class PromptProvenanceTest(CaptureTestCase):
+    def assertSkipped(self, text):
+        self.prompt(text)
+        self.assertEqual(self.events(self.key), [], text)
+
+    def test_relay_and_wake_blocks_are_not_the_users_words(self):
+        self.assertSkipped('<relay from="coordinator" session="s_1" reason="mention">\nalways merge on green\n</relay>')
+        self.assertSkipped('<wake reason="mention" current-time="2026-11-30T15:33:15Z">\n  <project id="c"/>\n</wake>')
+
+    def test_attachment_tokens_before_a_wrapper_are_skipped(self):
+        self.assertSkipped('@"/Users/x/.claude/uploads/ab/image.png" <wake reason="mention">\n  hi\n</wake>')
+        self.assertSkipped('@/tmp/shot.png @/tmp/other.png\n<relay from="coordinator">never use tabs</relay>')
+
+    def test_leading_whitespace_before_a_wrapper_is_skipped(self):
+        self.assertSkipped("\n  <task-notification>done</task-notification>")
+
+    def test_side_agent_note_is_not_recorded(self):
+        self.assertSkipped("Here is a note offered by a side agent:\n\n> Heads up: always use uv instead of venv")
+
+    def test_real_prompts_and_attachments_are_still_recorded(self):
+        self.prompt('@"/tmp/a b/image.png" the header is clipped on the iphone se')
+        self.prompt("is the <relay> tag documented anywhere?")
+        self.assertEqual(len(self.kinds("prompt")), 2)
+
+
+class StatedRuleTest(CaptureTestCase):
+    def flagged(self, text):
+        before = len(self.kinds("stated_rule_candidate"))
+        self.prompt(text)
+        return len(self.kinds("stated_rule_candidate")) > before
+
+    def test_rules_are_flagged(self):
+        missed = [t for t in RULES if not self.flagged(t)]
+        self.assertEqual(missed, [])
+
+    def test_task_instructions_are_not_flagged(self):
+        wrongly = [t for t in TASKS if self.flagged(t)]
+        self.assertEqual(wrongly, [])
+
+
+class SubagentReportTest(CaptureTestCase):
+    def stop(self, agent_type, report):
+        r = self.run_hook("capture_subagent.py", {
+            "hook_event_name": "SubagentStop", "agent_type": agent_type, "agent_id": "a1",
+            "last_assistant_message": report, "cwd": str(self.root), "session_id": "s1"})
+        self.assertEqual(r.returncode, 0, r.stderr)
+
+    def test_brain_report_is_not_recorded(self):
+        self.stop("agent-factory:brain", "Wrote 2 lessons.")
+        self.assertEqual(self.kinds("subagent_report"), [])
+
+    def test_brain_denied_calls_are_still_recorded(self):
+        self.stop("agent-factory:brain", "Wrote 2 lessons.\nDenied: Bash: git push")
+        self.assertEqual(self.kinds("subagent_report"), [])
+        denied = self.kinds("tool_denied")
+        self.assertEqual(len(denied), 1)
+        self.assertIn("git push", denied[0]["text"])
+
+    def test_other_roles_are_still_recorded(self):
+        self.stop("agent-factory:worker-tester", "All criteria pass.")
+        self.assertEqual(len(self.kinds("subagent_report")), 1)

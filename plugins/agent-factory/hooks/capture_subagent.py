@@ -66,14 +66,17 @@ def main():
     for field in ("agent_id", "agent_transcript_path"):
         if data.get(field):
             meta[field] = data[field]
-    api.add_event(
-        "subagent_report",
-        report,
-        project=key,
-        session_id=data.get("session_id"),
-        agent_type=data.get("agent_type"),
-        meta=meta,
-    )
+    # The brain's own report is not recorded: it would be a pending signal that starts the
+    # next brain run. Its denied calls below still are.
+    if role != "brain":
+        api.add_event(
+            "subagent_report",
+            report,
+            project=key,
+            session_id=data.get("session_id"),
+            agent_type=data.get("agent_type"),
+            meta=meta,
+        )
     denied = denied_lines(report)
     if denied:
         api.add_event(

@@ -15,15 +15,35 @@ from _common import factory_role, read_input, registered_project, run
 PASTED = re.compile(r"<pasted_content id=\"[^\"]*\">[\s\S]*?</pasted_content id=\"[^\"]*\">")
 FENCED = re.compile(r"```[\s\S]*?(```|$)")
 QUOTED = re.compile(r"^\s*>.*$", re.MULTILINE)
-SYNTHETIC = re.compile(r"\s*<(task-notification|scheduled-prompt|agent-message|cross-session-message|system-reminder)\b")
+# Harness wrappers: turns the harness or another party wrote, not the user. relay and wake
+# carry a coordinator's or a channel member's message; local-command-* wrap slash command output.
+SYNTHETIC = re.compile(
+    r"<(task-notification|scheduled-prompt|agent-message|cross-session-message|system-reminder|"
+    r"relay|wake|local-command-caveat|local-command-stdout)\b",
+    re.IGNORECASE,
+)
+# Attachments the client puts in front of a prompt: @/path/file.png or @"/path with spaces/file.png".
+ATTACHMENTS = re.compile(r"\s*(?:@(?:\"[^\"]*\"|\S+)\s*)*")
+# A note a side agent offers the user; it is the agent's text, not the user's.
+SIDE_NOTE = re.compile(r"\s*Here is a note offered by a side agent:", re.IGNORECASE)
 # A phrase that marks a rule for future work. Enough on its own.
 STANDING = re.compile(
     r"\b(from now on|going forward|from here on|in the future|by default|as a rule|"
     r"i prefer|i'?d prefer|i'?d rather|remember to|please avoid)\b"
     # "every time you open a PR", not "every time I run it" or "whenever you're ready".
-    r"|\b(every time|each time|whenever)\s+you\b(?!['’]re)",
+    r"|\b(every time|each time|whenever)\s+you\b(?!['’]re)"
+    r"|\b(don[’']?t|do not)\s+ever\b",
     re.IGNORECASE,
 )
+# "lets avoid ci on github actions", "make sure to run /prune-tests after writing tests",
+# "lets make sure we are using virtual environments". Rules for how to work, kept apart from
+# task instructions by NARROW_TASK_BOUND ("make sure that you figure out this" is about one job).
+SOFT_RULE = re.compile(
+    r"\b(let[’']?s|lets|we should|we['’]?ll want to)\s+(avoid|not\s+use|stay away from)\b"
+    r"|\bmake sure\s+(to\s+\w+|that\s+(we|you|i|all|every|each)\b|we\b|you\b)",
+    re.IGNORECASE,
+)
+NARROW_TASK_BOUND = re.compile(r"\b(this|these|those|here|yet|today|tonight|right now|this time)\b", re.IGNORECASE)
 # "Always" and "never" as an instruction, at the start of a clause or after you/we/please/should:
 # "never force push", "from now on, always add". Not "it always fails" or "never mind".
 ALWAYS_NEVER = re.compile(
@@ -44,6 +64,8 @@ TASK_BOUND = re.compile(
 def is_rule(sentence):
     if STANDING.search(sentence) or ALWAYS_NEVER.search(sentence):
         return True
+    if SOFT_RULE.search(sentence) and not NARROW_TASK_BOUND.search(sentence):
+        return True
     return bool(PROHIBITION.search(sentence)) and not TASK_BOUND.search(sentence)
 
 
@@ -63,7 +85,9 @@ def main():
         return
     # Harness-generated turns (background task notices, scheduled prompts, messages from
     # other sessions) are not the user's words.
-    if SYNTHETIC.match(prompt):
+    # The client may put @file attachments in front of the text, so look past them.
+    body = prompt[ATTACHMENTS.match(prompt).end():]
+    if SYNTHETIC.match(body) or SIDE_NOTE.match(body):
         return
     from agent_factory import api
 
