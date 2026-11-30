@@ -59,7 +59,14 @@ function sameTeam(a: Member[], b: Member[]): boolean {
   })
 }
 
-function stateWord(m: Member, now: number): { text: string; color: string; isLive: boolean } {
+// The members m started that are still live. Claude Code holds a background agent as
+// `waiting` on its own background work, a plan's approval or an Agent call, so a lead
+// waiting on its worker is not waiting on the user.
+function liveChildren(m: Member, members: Member[]): Member[] {
+  return members.filter(o => o.parentId === m.id && LIVE.has(o.status) && o.status !== 'idle')
+}
+
+function stateWord(m: Member, members: Member[], now: number): { text: string; color: string; isLive: boolean } {
   const mins = Math.max(0, Math.floor((now - m.startTime) / 60000))
   const age = mins > 0 ? ' ' + mins + 'm' : ''
   switch (m.status) {
@@ -67,8 +74,12 @@ function stateWord(m: Member, now: number): { text: string; color: string; isLiv
       return { text: (m.rank === 'brain' ? 'background' : 'working') + age, color: COLORS.worker, isLive: true }
     case 'pending':
       return { text: 'starting', color: COLORS.worker, isLive: true }
-    case 'waiting':
-      return { text: 'waiting on you', color: '#d8a330', isLive: true }
+    case 'waiting': {
+      const kids = liveChildren(m, members)
+      if (kids.length === 1) return { text: 'waiting on ' + kids[0]!.name + age, color: COLORS.worker, isLive: true }
+      if (kids.length > 1) return { text: 'waiting on ' + kids.length + ' workers' + age, color: COLORS.worker, isLive: true }
+      return { text: 'waiting' + age, color: '#d8a330', isLive: true }
+    }
     case 'idle':
       return { text: 'idle', color: '#8a92a3', isLive: false }
     case 'completed':
@@ -105,8 +116,9 @@ function ordered(members: Member[]): { m: Member; prefix: string }[] {
 function summary(members: Member[]) {
   const leads = members.filter(m => m.rank === 'lead').length
   const workers = members.filter(m => m.rank === 'worker').length
-  const waiting = members.filter(m => m.status === 'waiting').length
-  const working = members.filter(m => m.status === 'running' || m.status === 'pending').length
+  const onChild = (m: Member) => m.status === 'waiting' && liveChildren(m, members).length > 0
+  const waiting = members.filter(m => m.status === 'waiting' && !onChild(m)).length
+  const working = members.filter(m => m.status === 'running' || m.status === 'pending' || onChild(m)).length
   return { leads, workers, waiting, working }
 }
 
@@ -156,12 +168,14 @@ async function projectName($: EngineInterface): Promise<string> {
   }
 }
 
-function rows($: EngineInterface, e: any, members: Member[], now: number) {
+// shown is the rows to draw; members is the whole team, so a lead's worker counts even
+// when the band has no room for its row.
+function rows($: EngineInterface, e: any, shown: Member[], members: Member[], now: number) {
   const { Box, Text } = $.ui.resolve(e)
   return (
     <Box flexDirection="column">
-      {ordered(members).map(({ m, prefix }) => {
-        const st = stateWord(m, now)
+      {ordered(shown).map(({ m, prefix }) => {
+        const st = stateWord(m, members, now)
         return (
           <Box key={m.id} flexDirection="row" gap={1}>
             <Box flexShrink={0}>
@@ -247,7 +261,7 @@ export const register: Register = (on, options) => {
         <Text dimColor>{plural(s.leads, 'lead')}</Text>
         <Text dimColor>{plural(s.workers, 'worker')}</Text>
         {s.working > 0 ? <Text color={COLORS.worker}>{s.working + ' working'}</Text> : null}
-        {s.waiting > 0 ? <Text color="#d8a330">{s.waiting + ' waiting on you'}</Text> : null}
+        {s.waiting > 0 ? <Text color="#d8a330">{s.waiting + ' waiting'}</Text> : null}
         {members.length === 0 ? <Text dimColor>no leads started yet</Text> : null}
       </Box>
     )
@@ -259,7 +273,7 @@ export const register: Register = (on, options) => {
     return (
       <Box flexDirection="column">
         {head}
-        {rows($, e, list, now)}
+        {rows($, e, list, members, now)}
       </Box>
     )
   })
@@ -286,7 +300,7 @@ export const register: Register = (on, options) => {
     return (
       <Box flexDirection="column">
         <Text color={COLORS.chief} bold>{'chief · ' + (await projectName($))}</Text>
-        {rows($, e, members, now)}
+        {rows($, e, members, members, now)}
       </Box>
     )
   })

@@ -54,7 +54,7 @@ Each agent costs time, tokens and a notice in the chief's session, so lead-eng s
 ## Telling the chief, leads and workers apart
 
 - **The chief's session** is titled `chief · <project>` when you run `/agent-factory:chief`. The title shows in the terminal tab, in agent view and in the desktop app's sidebar. A title you set yourself with `/rename` is kept. Plugins can't set a session's color, so run `/color red` in it yourself if you want it to stand out in agent view.
-- **The team panel** shows who is working under the chief, live: each lead, the workers it started, and the brain, in rank colors, with what each is doing and whether it is working, waiting on you or done. In the terminal and the desktop app it sits above the prompt; collapse it to its one summary line with the band's `[-]`. The desktop app and VS Code also open it as a side pane.
+- **The team panel** shows who is working under the chief, live: each lead, the workers it started, and the brain, in rank colors, with what each is doing and whether it is working, waiting on one of its workers, or done. In the terminal and the desktop app it sits above the prompt; collapse it to its one summary line with the band's `[-]`. The desktop app and VS Code also open it as a side pane.
   - Turn it off for every session with the plugin's `team_panel` option (`/config`).
   - `/agent-factory:panel on`, `off` or `pane` changes it for the current session; with no argument it says whether it is on.
   - It needs Claude Code 2.1.287 or later, and doesn't draw under `claude -p`, `--bare`, `--safe-mode` or `disableAllHooks`.
