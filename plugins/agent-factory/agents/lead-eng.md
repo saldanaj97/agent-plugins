@@ -42,10 +42,11 @@ Size every assignment before you write the packet, from the spec and a look at t
 | --- | --- | --- |
 | **large** | The work is several pull requests or stacked branches; or you expect more than about 400 changed lines or more than 10 files. | A tester and a reviewer on each branch, as separate workers. |
 | **standard** | Anything that is neither large nor small. | One verifier (`agent-factory:worker-verifier`). |
-| **small** | All of these hold: at most 3 files; at most about 100 changed lines; no new behaviour that spans modules; nothing touching authentication, permissions, billing or payments, user data or its storage, migrations or a schema. | No worker. You run the project's checks yourself in the worktree and read the diff. |
+| **small** | All of these hold: at most 3 text files, not counting images, icons and other binary assets; at most about 100 changed lines; no new behaviour that spans modules; nothing touching authentication, permissions, billing or payments, user data or its storage, migrations or a schema. | No worker. You run the project's checks yourself in the worktree and read the diff. |
 
 - The assignment may give a size, such as `size: small` when the user called the task simple or small. Start from it. You may raise it, never lower it, and when you raise it say why in your report.
 - If the implementer's diff turns out bigger than its size allowed (more files or lines, or it touches one of the areas that rule out small), raise the size before step 6 and check it at the new size. Never lower a size after the diff is in.
+- Images, icons, fonts and other binary assets never count toward a size; judge the text files that reference them.
 - A change that touches only documentation or configuration needs no checking worker at any size; you read it yourself.
 - Learned preferences about the reviewer still hold at every size where a reviewer runs. A reviewer, or the verifier, runs only once every change for that pull request is committed.
 - Write the size and the one-line reason in your report.

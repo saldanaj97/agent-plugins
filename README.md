@@ -43,7 +43,7 @@ Each agent costs time, tokens and a notice in the chief's session, so lead-eng s
 
 | Size | When | Who checks the implementer's work |
 | --- | --- | --- |
-| small | At most 3 files and about 100 changed lines, no new behaviour across modules, nothing touching auth, permissions, billing, user data, migrations or a schema | lead-eng itself: it runs the project's checks in the worktree and reads the diff |
+| small | At most 3 text files (images and other binary assets don't count) and about 100 changed lines, no new behaviour across modules, nothing touching auth, permissions, billing, user data, migrations or a schema | lead-eng itself: it runs the project's checks in the worktree and reads the diff |
 | standard | Anything between | One `worker-verifier`: tests the acceptance criteria and reviews the diff in one pass |
 | large | Several pull requests or stacked branches, or more than about 400 lines or 10 files | A `worker-tester` and a `worker-reviewer` on each branch |
 
