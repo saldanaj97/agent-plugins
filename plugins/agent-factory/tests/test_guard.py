@@ -358,6 +358,19 @@ class QuotedTextBypassTest(GuardTestCase):
             "echo 'x' && git push --force",
             f'echo x > "{d}/l.md"',
             f"echo 'x' > '{d}/l.md'",
+            # Other segments of the same command capture the text or change what echo and git do.
+            "{ :; echo 'gh pr merge 3'; } | sh",
+            "{\necho 'git push -f'\n} > x.sh; sh x.sh",
+            "if true; then :; echo 'gh pr merge 3'; fi | sh",
+            "exec > x.sh; echo 'gh pr merge 3'; sh x.sh",
+            'function echo { sh -c "$1"; }; echo \'gh pr merge 3\'',
+            "alias echo='sh -c'\necho 'gh pr merge 3'",
+            "export GIT_EDITOR=sh; git commit --allow-empty -e -m 'gh pr merge 3'",
+            "git config core.editor sh; git commit --allow-empty -e -m 'gh pr merge 3'",
+            "GIT_EDITOR=sh git commit --allow-empty -e -m 'gh pr merge 3'",
+            "git commit --allow-empty --edit -m 'gh pr merge 3'",
+            "cd x && echo 'gh pr merge 3' | sh",
+            "echo 'gh pr merge 3' |& sh",
         )
         for cmd in cmds:
             with self.subTest(cmd=cmd):
