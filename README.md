@@ -27,8 +27,8 @@ Names carry the rank, and each rank has one color wherever Claude Code shows age
 | Role | Kind | Does |
 | --- | --- | --- |
 | chief | skill, runs in your session | Turns your request into assignments and starts the leads |
-| lead-eng | agent | Code work up to an open pull request; starts worker-implementer, worker-tester, worker-reviewer |
-| worker-implementer, worker-tester, worker-reviewer | agents | Write the change, test it, review it, and report back to lead-eng |
+| lead-eng | agent | Code work up to an open pull request; sizes each task and starts worker-implementer plus only the checkers its size needs (see [Team size](#team-size)) |
+| worker-implementer, worker-verifier, worker-tester, worker-reviewer | agents | Write the change; check it (the verifier tests and reviews in one pass, the tester and reviewer split the job on large changes); report back to lead-eng |
 | lead-product | agent | Ideas, specs and issues |
 | lead-design | agent | Interface and interaction design |
 | lead-marketing | agent | Marketing plans; starts worker-writer and worker-brand for drafts and brand checks |
@@ -36,6 +36,20 @@ Names carry the rank, and each rank has one color wherever Claude Code shows age
 | brain | agent | Turns captured signals into lessons |
 
 Lessons written for the names before 0.2.0 (`eng-lead`, `implementer` and so on) still apply to the renamed roles.
+
+## Team size
+
+Each agent costs time, tokens and a notice in the chief's session, so lead-eng starts the fewest a task needs. It sizes every code task before the implementer starts:
+
+| Size | When | Who checks the implementer's work |
+| --- | --- | --- |
+| small | At most 3 files and about 100 changed lines, no new behaviour across modules, nothing touching auth, permissions, billing, user data, migrations or a schema | lead-eng itself: it runs the project's checks in the worktree and reads the diff |
+| standard | Anything between | One `worker-verifier`: tests the acceptance criteria and reviews the diff in one pass |
+| large | Several pull requests or stacked branches, or more than about 400 lines or 10 files | A `worker-tester` and a `worker-reviewer` on each branch |
+
+- Tell the chief a task is simple, small or a one-off and it passes `size: small` on. lead-eng may raise a size, never lower it, and its report says the size, why, and which workers ran.
+- A diff that comes out bigger than its size is checked at the bigger size.
+- One correction round, as before, with the same workers.
 
 ## Telling the chief, leads and workers apart
 

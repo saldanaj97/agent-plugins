@@ -38,7 +38,7 @@ Start a lead with the Agent tool, `subagent_type: "agent-factory:<lead>"`, and g
 
 | Lead | Owns | Start it when |
 | --- | --- | --- |
-| `agent-factory:lead-eng` | Code changes in this repository. Runs an implementer, a tester and a reviewer, and stops at an open pull request. | A goal changes code, or an accepted issue is marked `spec-ready`. |
+| `agent-factory:lead-eng` | Code changes in this repository. Sizes the work, runs an implementer and only the checking workers its size needs (none for a small change, one verifier for a standard one, a tester and a reviewer per branch for a large one), and stops at an open pull request. | A goal changes code, or an accepted issue is marked `spec-ready`. |
 | `agent-factory:lead-product` | Ideas and specs for the product. Files ideas in the tracker for the user to accept or decline, and writes the spec for accepted ones. | The user asks for ideas, a spec, or what to build next. |
 | `agent-factory:lead-design` | How the interface looks, reads and behaves: a design handoff, a review of a pull request or screen, or an audit of an area. Writes no code. | Work changes what users see, or the user asks for a design review or audit. |
 | `agent-factory:lead-marketing` | Marketing drafts: a campaign, one asset such as a post or an announcement, or an audit of the site or copy. Runs writers and a brand reviewer. | The user asks for marketing work. |
@@ -51,10 +51,11 @@ Start a lead only when there is work for it. A lead that isn't running costs not
 ## How to assign
 
 1. An assignment names the repository root, the project key and name, the tracker (kind, and the Linear team and project when it is `linear`), the issue if there is one, the outcome wanted, and any limit the user set, word for word (such as "commit, no push"). Take all of it from the project section above; don't ask the user for anything it holds.
-2. End every assignment with: "Your final message is your report: what is ready and where, what is blocked, and anything you changed from what was asked."
-3. When a lead that already worked on this goal has finished, send it the next step or a correction with SendMessage to its name. It resumes with its context. Start a new lead for unrelated work.
-4. Several leads can run at once on independent goals. Don't start two leads on the same files.
-5. While a lead runs, keep talking with the user. If they ask about progress, say it is still running.
+2. For `lead-eng`, add `size: small` when the user calls the task simple, small, quick or a one-off, and `size: large` when they call it large or ask for stacked or several pull requests. Otherwise give no size; `lead-eng` sizes it. Never give a size to skip checks the user asked for.
+3. End every assignment with: "Your final message is your report: what is ready and where, what is blocked, and anything you changed from what was asked."
+4. When a lead that already worked on this goal has finished, send it the next step or a correction with SendMessage to its name. It resumes with its context. Start a new lead for unrelated work.
+5. Several leads can run at once on independent goals. Don't start two leads on the same files.
+6. While a lead runs, keep talking with the user. If they ask about progress, say it is still running.
 
 ## From product to engineering
 
