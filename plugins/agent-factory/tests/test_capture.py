@@ -74,6 +74,17 @@ class PromptProvenanceTest(CaptureTestCase):
     def test_side_agent_note_is_not_recorded(self):
         self.assertSkipped("Here is a note offered by a side agent:\n\n> Heads up: always use uv instead of venv")
 
+    def test_local_command_record_is_removed_and_the_users_text_kept(self):
+        # Regression: a prompt led by a /clear record used to be dropped whole.
+        self.assertSkipped("<local-command-caveat>Caveat: run locally</local-command-caveat>\n"
+                           "<command-name>/clear</command-name><local-command-stdout></local-command-stdout>")
+        self.prompt("<local-command-caveat>Caveat</local-command-caveat>\n<command-name>/clear</command-name>\n"
+                    "<command-args></command-args>\naudit which projects used the plugin")
+        texts = [e["text"] for e in self.kinds("prompt")]
+        self.assertEqual(len(texts), 1)
+        self.assertIn("audit which projects used the plugin", texts[0])
+        self.assertNotIn("local-command-caveat", texts[0])
+
     def test_real_prompts_and_attachments_are_still_recorded(self):
         self.prompt('@"/tmp/a b/image.png" the header is clipped on the iphone se')
         self.prompt("is the <relay> tag documented anywhere?")

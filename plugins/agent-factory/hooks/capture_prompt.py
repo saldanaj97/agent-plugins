@@ -16,10 +16,17 @@ PASTED = re.compile(r"<pasted_content id=\"[^\"]*\">[\s\S]*?</pasted_content id=
 FENCED = re.compile(r"```[\s\S]*?(```|$)")
 QUOTED = re.compile(r"^\s*>.*$", re.MULTILINE)
 # Harness wrappers: turns the harness or another party wrote, not the user. relay and wake
-# carry a coordinator's or a channel member's message; local-command-* wrap slash command output.
+# carry a coordinator's or a channel member's message.
 SYNTHETIC = re.compile(
     r"<(task-notification|scheduled-prompt|agent-message|cross-session-message|system-reminder|"
-    r"relay|wake|local-command-caveat|local-command-stdout)\b",
+    r"relay|wake)\b",
+    re.IGNORECASE,
+)
+# The record of a local slash command (/clear and the like) can come in front of what the user
+# typed. It is removed, and the user's own text after it is kept.
+LOCAL_COMMAND = re.compile(
+    r"\s*<(local-command-caveat|local-command-stdout|local-command-stderr|command-name|command-message|command-args)>"
+    r"[\s\S]*?</\1>",
     re.IGNORECASE,
 )
 # Attachments the client puts in front of a prompt: @/path/file.png or @"/path with spaces/file.png".
@@ -86,6 +93,13 @@ def main():
     # Harness-generated turns (background task notices, scheduled prompts, messages from
     # other sessions) are not the user's words.
     # The client may put @file attachments in front of the text, so look past them.
+    while True:
+        m = LOCAL_COMMAND.match(prompt)
+        if not m:
+            break
+        prompt = prompt[m.end():]
+    if not prompt.strip():
+        return
     body = prompt[ATTACHMENTS.match(prompt).end():]
     if SYNTHETIC.match(body) or SIDE_NOTE.match(body):
         return
