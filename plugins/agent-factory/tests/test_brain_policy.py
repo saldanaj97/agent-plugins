@@ -48,6 +48,14 @@ class SettingTest(BrainPolicyTestCase):
         self.assertEqual(self.P.setting(), "manual")
         self.assertEqual(self.cli("brain", "setting", cwd=self.root).stdout.strip(), "manual")
 
+    def test_record_without_the_option_clears_an_old_value(self):
+        # The user reset brain_runs in /config: the hook sees no option, so the default applies.
+        os.environ[ENV] = "manual"
+        self.P.record()
+        os.environ.pop(ENV)
+        self.assertEqual(self.P.record(), "when_pending")
+        self.assertEqual(self.P.setting(), "when_pending")
+
 
 class DueTest(BrainPolicyTestCase):
     def test_nothing_waiting_is_never_due(self):

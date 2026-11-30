@@ -42,11 +42,11 @@ def setting() -> str:
 
 
 def record() -> str:
-    """Write the option to the data dir when the environment carries it. Returns the setting."""
+    """Write the option to the data dir for the CLI. Hooks call this, and they see the option
+    when it is set; with none set they get the default, which clears an older recorded value
+    so a reset in /config takes effect. Returns the setting."""
     raw = os.environ.get(ENV)
-    if raw is None or not raw.strip():
-        return setting()
-    value = _valid(raw) or DEFAULT
+    value = (_valid(raw) if raw is not None and raw.strip() else None) or DEFAULT
     if recorded() != value:
         paths.ensure_layout()
         with locked(paths.lock_file()):
