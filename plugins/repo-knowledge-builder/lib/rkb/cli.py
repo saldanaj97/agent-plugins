@@ -448,7 +448,8 @@ def cmd_git_pre_push(a):
 
 
 def cmd_check(a):
-    cmd = " ".join(a.command)
+    words = a.command[1:] if a.command[:1] == ["--"] else a.command
+    cmd = " ".join(words)
     try:
         notes = gate.check_command(cmd, os.getcwd())
     except gate.Blocked as b:
