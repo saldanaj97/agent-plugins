@@ -25,7 +25,7 @@ from pathlib import Path
 # Legacy brain folders, and the roles that read them.
 DOMAIN_ROLES = {
     "general": ["all"],
-    "engineering": ["lead-eng", "worker-implementer", "worker-tester", "worker-reviewer"],
+    "engineering": ["lead-eng", "worker-implementer", "worker-tester", "worker-reviewer", "worker-verifier"],
     "product": ["lead-product"],
     "design": ["lead-design"],
     "marketing": ["lead-marketing", "worker-writer", "worker-brand"],

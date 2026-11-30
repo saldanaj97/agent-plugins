@@ -378,5 +378,22 @@ class ContextTextTest(LessonsTestCase):
         self.assertNotIn("for eng", text)
 
 
+
+class VerifierInheritsTest(LessonsTestCase):
+    """The verifier does the tester's and reviewer's jobs, so their lessons reach it."""
+
+    def test_reviewer_and_tester_lessons_reach_the_verifier(self):
+        self.add("review only after every change is committed", roles=["worker-reviewer"])
+        self.add("capture screenshots on the smallest device", roles=["tester"])
+        self.add("write the copy in sentence case", roles=["worker-writer"])
+        text = self.L.context_text("agent-factory:worker-verifier")
+        self.assertIn("review only after every change is committed", text)
+        self.assertIn("capture screenshots on the smallest device", text)
+        self.assertNotIn("sentence case", text)
+
+    def test_verifier_lessons_do_not_reach_the_reviewer(self):
+        self.add("verify on the simulator", roles=["worker-verifier"])
+        self.assertNotIn("verify on the simulator", self.L.context_text("worker-reviewer"))
+
 if __name__ == "__main__":
     unittest.main()

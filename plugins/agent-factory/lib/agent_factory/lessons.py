@@ -12,8 +12,12 @@ from .util import AFError, atomic_write, locked, now_iso, parse_iso, read_doc, r
 
 ROLES = (
     "chief", "lead-eng", "lead-product", "lead-design", "lead-marketing", "lead-ops",
-    "worker-implementer", "worker-tester", "worker-reviewer", "worker-writer", "worker-brand", "brain",
+    "worker-implementer", "worker-tester", "worker-reviewer", "worker-verifier", "worker-writer", "worker-brand",
+    "brain",
 )
+# A role that does other roles' jobs also gets their lessons: the verifier tests and reviews
+# in one pass, so a lesson written for the tester or the reviewer applies to it too.
+ROLE_INHERITS = {"worker-verifier": ("worker-tester", "worker-reviewer")}
 SCOPES = ("user", "project")
 STATUSES = ("active", "trial", "proposed", "retired")
 SOURCES = ("stated", "inferred", "imported")
@@ -219,7 +223,8 @@ def list_lessons(scope=None, status=None, role=None, project=None, all_projects=
             continue
         if role:
             r = bare_role(role)
-            if "all" not in l["roles"] and r not in l["roles"]:
+            wanted = (r,) + ROLE_INHERITS.get(r, ())
+            if "all" not in l["roles"] and not any(w in l["roles"] for w in wanted):
                 continue
         out.append(l)
     return out
