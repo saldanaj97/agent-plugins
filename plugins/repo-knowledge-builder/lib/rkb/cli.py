@@ -491,7 +491,7 @@ def cmd_notion(a):
     if a.action == "set-project":
         if not a.value:
             return _die("Usage: rkb notion set-project <hub url> [--repo owner/name]")
-        key = a.repo
+        key = a.repo.strip().lower() if a.repo else ""
         if not key:
             root = _root(a.repo_dir)
             origin = gitx.git(root, "remote", "get-url", "origin")
