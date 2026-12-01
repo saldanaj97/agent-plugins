@@ -22,9 +22,22 @@ SCOPES = ("user", "project")
 STATUSES = ("active", "trial", "proposed", "retired")
 SOURCES = ("stated", "inferred", "imported")
 FIELD_ORDER = (
-    "id", "scope", "project", "roles", "status", "source", "safety", "confirmations",
-    "contradictions", "evidence", "created", "updated", "last_applied",
+    "id", "scope", "project", "roles", "status", "source", "safety", "loosens", "confirmations",
+    "contradictions", "evidence", "created", "updated", "last_applied", "asked",
 )
+# The hard limits. A lesson that loosens one of these waits for the user (proposed), even when
+# the user stated it: these are the calls the factory never makes on its own. Anything else the
+# user states outright is in force at once.
+HARD_LIMITS = {
+    "push": "pushing or opening pull requests without asking",
+    "merge": "merging without asking",
+    "deploy": "deploying, publishing or releasing",
+    "skip-review": "skipping review",
+    "skip-checks": "skipping tests or other checks before handing work back",
+    "permissions": "wider permissions, tools or sandbox access",
+    "delete": "deleting data, branches or files outside the change",
+    "external": "messages, posts or provider changes outside this machine",
+}
 PROMOTE_AT = 3
 CONTEXT_LIMIT = 30
 CONTEXT_HEADER = "Learned preferences from past work with this user. Follow them unless your task says otherwise:"
@@ -159,8 +172,17 @@ def get_lesson(lesson_id: str) -> dict:
 
 
 def add_lesson(rule, why=None, scope="user", project=None, roles=("all",), source="stated",
-               status=None, safety=False, evidence=(), created=None) -> str:
-    """Add a lesson and return its id. status=None applies the trust defaults."""
+               status=None, safety=False, evidence=(), created=None, loosens=None) -> str:
+    """Add a lesson and return its id. status=None applies the trust defaults.
+
+    loosens names the hard limit (HARD_LIMITS) the rule loosens; it makes the lesson a safety
+    lesson. safety=True without loosens is the older, unnamed form and is treated the same."""
+    if loosens is not None:
+        loosens = str(loosens).strip().lower() or None
+    if loosens is not None and loosens not in HARD_LIMITS:
+        raise AFError(f"loosens must be one of {', '.join(HARD_LIMITS)}")
+    if loosens:
+        safety = True
     rule = _one_line(rule)
     if not rule:
         raise AFError("a lesson needs a rule")
@@ -200,9 +222,9 @@ def add_lesson(rule, why=None, scope="user", project=None, roles=("all",), sourc
                 break
         lesson = {
             "id": lid, "scope": scope, "project": project, "roles": norm_roles(roles),
-            "status": status, "source": source, "safety": safety, "confirmations": 0,
+            "status": status, "source": source, "safety": safety, "loosens": loosens, "confirmations": 0,
             "contradictions": 0, "evidence": [str(e) for e in (evidence or []) if str(e).strip()],
-            "created": created, "updated": now_iso(), "last_applied": None,
+            "created": created, "updated": now_iso(), "last_applied": None, "asked": None,
             "rule": rule, "why": why, "path": str(path),
         }
         _save(lesson)
@@ -298,6 +320,7 @@ def contradict(lesson_id, evidence=None):
             return f"{l['id']}: retired (contradicted on trial)"
         if l["status"] == "active":
             l["status"] = "proposed"
+            l["asked"] = None  # a fresh question for the user in their next session
             return f"{l['id']}: proposed (contradicted while active; the user decides)"
         return f"{l['id']}: {l['status']}, {l['contradictions']} contradictions"
     return _update(lesson_id, fn)
@@ -413,10 +436,14 @@ def session_context_text(project=None, session_id=None, status_line="") -> str:
                 _save_session_state(path, picked, status_line)
             except OSError:
                 pass
-    if not picked:
-        return ""
-    _touch_applied([l["id"] for l in picked])
-    return "\n".join([CONTEXT_HEADER] + [_bullet(l) for l in picked])
+    lines = []
+    if picked:
+        _touch_applied([l["id"] for l in picked])
+        lines = [CONTEXT_HEADER] + [_bullet(l) for l in picked]
+    ask = ask_text(project)
+    if ask:
+        lines.append(ask)
+    return "\n".join(lines)
 
 
 def session_refresh_text(project, session_id, status_line="") -> str:
@@ -453,6 +480,9 @@ def session_refresh_text(project, session_id, status_line="") -> str:
     if status_line and status_line != shown_line:
         parts.append(status_line)
         shown_line = status_line
+    ask = ask_text(project)
+    if ask:
+        parts.append(ask)
     if not parts:
         return ""
     try:
@@ -509,6 +539,67 @@ def _touch_applied(ids):
                 except (AFError, OSError):
                     continue
                 l["last_applied"] = now
+                _save(l)
+    except OSError:
+        pass
+
+
+# ---------- asking the user about proposed lessons, once, in the session ----------
+
+def _waits_because(l):
+    limit = l.get("loosens")
+    if limit:
+        return "it loosens a hard limit: " + HARD_LIMITS.get(limit, limit)
+    if l.get("safety"):
+        return "it loosens a limit"
+    if l.get("contradictions"):
+        return "a later signal of the user's went against it"
+    return "it waits for the user's word"
+
+
+def pending_asks(project=None):
+    """Proposed lessons in scope that the user hasn't been asked about in a session yet."""
+    return [l for l in list_lessons(project=_in_scope(project))
+            if l["status"] == "proposed" and not l.get("asked")]
+
+
+def ask_text(project=None, mark=True) -> str:
+    """Text telling the main session to ask the user, once, about each proposed lesson it
+    hasn't asked about yet; empty when there is none. mark=True records that it was asked,
+    so no later session asks again (the status line still counts it until it is answered)."""
+    waiting = pending_asks(project)
+    if not waiting:
+        return ""
+    lines = [
+        "Learned preferences that wait for the user's answer. Ask the user once about each, at a natural "
+        "break in this turn (before you start, or when you finish), in one question per lesson with the "
+        "options Accept, Edit and Skip. Use your question tool if you have one. Act only on their answer:",
+    ]
+    for l in waiting:
+        lines.append(f"- {l['id']}: \"{l['rule']}\" (waits because {_waits_because(l)})")
+    lines += [
+        "On Accept: `agent-factory lesson accept <id>`. On Edit, with the user's wording: "
+        "`agent-factory lesson set <id> --rule \"<their wording>\" --status active --by-user`. "
+        "On Skip, or no answer: change nothing; it stays waiting for /agent-factory:brain.",
+    ]
+    if mark:
+        mark_asked([l["id"] for l in waiting])
+    return "\n".join(lines)
+
+
+def mark_asked(ids):
+    """Best effort, like _touch_applied: never hang a hook on the lock."""
+    try:
+        with locked(paths.lock_file(), timeout=2) as ok:
+            if not ok:
+                return
+            now = now_iso()
+            for lid in ids:
+                try:
+                    l = _load(find(lid))
+                except (AFError, OSError):
+                    continue
+                l["asked"] = now
                 _save(l)
     except OSError:
         pass

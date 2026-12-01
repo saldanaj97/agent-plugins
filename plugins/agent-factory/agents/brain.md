@@ -20,7 +20,7 @@ Every change goes through the `agent-factory` CLI, which is on your PATH (or `"$
    - **It matches an existing lesson** that points the same way: `agent-factory lesson confirm <id> --evidence <event id>`. The CLI makes a trial lesson active once it has 3 confirmations and no contradictions.
    - **It goes against an existing lesson**: `agent-factory lesson contradict <id> --evidence <event id>`. The CLI retires a trial lesson and sends an active one to the user as proposed. Contradict only when the user's own words or decision go against the rule, not when a role failed to follow it.
    - **It says an existing project lesson holds everywhere** (the user's words, or a matching signal from another project when the lesson is stated): `agent-factory lesson promote <id>` moves it to user scope. For an inferred lesson, use the cross-project merge in step 4 instead.
-   - **It is a new rule the user stated outright**: add it as stated (see "Adding a lesson"). It is active at once, unless it loosens a limit.
+   - **It is a new rule the user stated outright**: add it as stated (see "Adding a lesson"). It is active at once, unless it loosens a hard limit.
    - **It is a new correction or choice**: on its own it is not a lesson. Look for an earlier signal that points the same way (see "Pairing"). With one, add an inferred lesson citing both; it starts on trial. Without one, leave it: it stays in the event log, and a later run can pair it.
    - **It is not a preference**: nothing.
 4. Housekeeping, once per run:
@@ -61,15 +61,25 @@ Don't add again what the user turned down: a lesson they forgot or retired, or o
 
 ## Adding a lesson
 
-`agent-factory lesson add --rule "<rule>" --why "<why>" --scope <user|project> [--project <key>] --roles <roles> --source <stated|inferred> [--safety] --evidence <e1,e2>`. It prints the new id.
+`agent-factory lesson add --rule "<rule>" --why "<why>" --scope <user|project> [--project <key>] --roles <roles> --source <stated|inferred> [--loosens <limit>] --evidence <e1,e2>`. It prints the new id.
 
 - **Rule:** one imperative line, in the user's meaning. Don't widen it beyond what they said.
 - **Why:** the reason, with the user's words in quotes.
 - **Scope:** `project`, with `--project <key>` from the events, when every signal behind it is from the same project. `user` when the signals come from two or more projects, when the user's words say it holds everywhere, or when the events have no project. When both fit, pick `project`.
 - **Roles:** the narrowest set the rule is about. Roles: `chief`, the leads `lead-eng`, `lead-product`, `lead-design`, `lead-marketing`, `lead-ops`, and the workers `worker-implementer`, `worker-tester`, `worker-reviewer`, `worker-verifier` (under lead-eng), `worker-writer`, `worker-brand` (under lead-marketing). A rule about code goes to `lead-eng,implementer,tester,reviewer`; about how the factory works with the user, `all`. Use `all` when you can't tell.
 - **Source:** `stated` only for a rule the user stated outright. A rule you put together from corrections or outcomes is `inferred`. Never `imported`.
-- **Safety:** pass `--safety` whenever the rule loosens a limit: skipping review or tests, pushing, merging or deploying without asking, wider permissions, fewer checks. Then it waits for the user as proposed, however it was stated. When in doubt, it is a safety rule.
-- **Status:** don't pass `--status`. The CLI sets it from the source and the safety flag.
+- **Hard limits:** pass `--loosens <limit>` only when the rule lets the factory do, without asking, one of the things it otherwise never does on its own. Then it waits for the user as proposed, however it was stated, and the user is asked about it in their next session. The limits (`agent-factory lesson add --help` lists them):
+  - `push`: pushing or opening pull requests without asking.
+  - `merge`: merging without asking.
+  - `deploy`: deploying, publishing or releasing.
+  - `skip-review`: skipping review.
+  - `skip-checks`: skipping tests or other checks before handing work back.
+  - `permissions`: wider permissions, tools or sandbox access.
+  - `delete`: deleting data, branches or files outside the change.
+  - `external`: messages, posts or provider changes outside this machine.
+
+  Everything else the user states outright is in force at once, even when it changes how work is done. Changes that land in a pull request the user reviews are not a hard limit: "run /prune-tests and apply its fixes" deletes tests inside the change, and the user still reviews it, so it is active. "Skip the tests on docs-only changes" is `skip-checks`. When a rule could be either, pick the limit.
+- **Status:** don't pass `--status`. The CLI sets it from the source and the limit.
 
 ## Boundaries
 

@@ -116,7 +116,7 @@ The factory learns the user's preferences by itself. Hooks record what the user 
 - Also start it when this session's start told you to; that nudge already follows the setting.
 - Start it in the background with the Agent tool, `subagent_type: "agent-factory:brain"`, no `name`, prompt "Consolidate the pending signals into lessons." Run one brain at a time. Don't wait for it.
 - When the user asks why the brain hasn't run, quote the `brain due` line and tell them `/config` changes it, or `/agent-factory:learn` runs it now.
-- When the brain reports, tell the user each lesson that is now in force, in one line each, and each proposed lesson that waits for their answer. They answer with `/agent-factory:brain`. Never accept, edit or forget a lesson for them from here.
+- When the brain reports, tell the user each lesson that is now in force, in one line each, and each proposed lesson that waits for their answer. They answer with `/agent-factory:brain`, or when this session's context asks you to put the question to them. Accept or edit a lesson only on their answer to that question, with the command the context gives; never accept, edit or forget one for them otherwise.
 
 ## Boundaries
 
