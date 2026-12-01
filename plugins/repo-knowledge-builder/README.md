@@ -7,14 +7,14 @@ When an agent runs `gh pr merge` (or another gated command) in a repo where the 
 ## Install
 
 ```sh
-claude plugin marketplace add <path or git URL of this repo>
-claude plugin install repo-knowledge-builder@repo-knowledge-builder
+claude plugin marketplace add saldanaj97/agent-plugins
+claude plugin install repo-knowledge-builder@agent-plugins
 ```
 
 To try it for one session without installing it:
 
 ```sh
-claude --plugin-dir ./plugins/repo-knowledge-builder
+claude --plugin-dir ./plugins/repo-knowledge-builder  # from the agent-plugins checkout
 ```
 
 You need `python3` (3.9 or later), `git` and `gh`.
