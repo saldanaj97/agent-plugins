@@ -3,9 +3,9 @@ import type { Member } from '../types'
 // What the team panel draws, apart from how: which members show in each layout, and
 // when a quiet member drops off. Pure, so it can be tested without the engine.
 
-export type Layout = 'sidebar' | 'live' | 'folded'
+export type Layout = 'pane' | 'live' | 'folded'
 
-export const LAYOUTS: readonly Layout[] = ['sidebar', 'live', 'folded']
+export const LAYOUTS: readonly Layout[] = ['pane', 'live', 'folded']
 
 // A finished, stopped or idle member stays on screen this long after it went quiet.
 export const LINGER_MS = 3 * 60_000
@@ -17,7 +17,10 @@ export const FAILED_LINGER_MS = 15 * 60_000
 // the user.
 const ACTIVE = new Set(['pending', 'running', 'waiting'])
 
+// `sidebar` is what the pane layout was first called, before it shipped: a session
+// that stored it still gets the pane.
 export function layoutOf(value: unknown): Layout | null {
+  if (value === 'sidebar') return 'pane'
   return typeof value === 'string' && (LAYOUTS as readonly string[]).includes(value) ? (value as Layout) : null
 }
 
@@ -72,7 +75,7 @@ export type Row = { m: Member; folded: number }
 //   live:    only members still working (or failed and not yet hidden), with the leads
 //            above them for context.
 //   folded:  every member not yet hidden; a quiet lead's quiet workers fold into its row.
-//   sidebar: every member not yet hidden, one row each (the pane has the room).
+//   pane:    every member not yet hidden, one row each (the pane has the room).
 export function visible(members: Member[], layout: Layout): Row[] {
   const shown = members.filter(m => !m.hidden)
   if (layout === 'live') {

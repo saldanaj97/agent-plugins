@@ -31,13 +31,13 @@
     "team_panel_layout": {
       "type": "string",
       "title": "Team panel layout",
-      "description": "How the terminal shows the team panel. sidebar: the tree docks beside the transcript in a fullscreen terminal, with one summary line above the prompt; a narrower terminal gets the live layout (default). live: above the prompt, only the roles still working. folded: the tree above the prompt, each finished lead's workers folded into its row. In every layout a finished or idle role drops off after 3 minutes. /agent-factory:panel sidebar|live|folded changes it for one session.",
+      "description": "How the terminal shows the team panel. pane: the tree in the team pane, docked beside the transcript in a fullscreen terminal, with one summary line above the prompt; where the pane can't open, the live layout (default). live: above the prompt, only the roles still working. folded: the tree above the prompt, each finished lead's workers folded into its row. In every layout a finished or idle role drops off after 3 minutes. /agent-factory:panel pane|live|folded changes it for one session, and /agent-factory:panel off turns the panel off.",
       "options": [
-        "sidebar",
+        "pane",
         "live",
         "folded"
       ],
-      "default": "sidebar",
+      "default": "pane",
       "required": false
     },
     "brain_runs": {

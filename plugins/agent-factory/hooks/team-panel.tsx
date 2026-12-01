@@ -10,11 +10,11 @@ import type { Layout, Row } from './team-view'
 // workers, and the brain, by rank color, with what each is doing.
 //
 // Three layouts, chosen with the plugin option team_panel_layout or, for one session,
-// /agent-factory:panel sidebar|live|folded:
-//   sidebar: in a fullscreen terminal the tree docks beside the transcript and the band
-//            above the prompt is one summary line. Where the pane can't dock (a narrow
-//            or main-screen terminal, or the person closed it) the band falls back to
-//            the live layout.
+// /agent-factory:panel pane|live|folded (each also turns the panel on):
+//   pane:    the tree is in Claude Code's team pane, docked beside the transcript in a
+//            fullscreen terminal, and the band above the prompt is one summary line.
+//            Unasked, the pane opens only in a fullscreen terminal; where it isn't
+//            placed (too narrow, or the person closed it) the band shows the live layout.
 //   live:    the band shows only the members still working, under their leads.
 //   folded:  the band shows the tree, each quiet lead folding its finished workers
 //            into one row.
@@ -25,7 +25,8 @@ import type { Layout, Row } from './team-view'
 // In every layout a quiet member (done, stopped, idle with nothing running) drops off
 // after a few minutes; the summary line still counts it. The desktop app and VS Code
 // get the tree as a side pane whatever the layout. The plugin option team_panel turns
-// it all on or off; /agent-factory:panel on|off overrides that for one session.
+// it all on or off; /agent-factory:panel off turns it off for one session, and a layout
+// turns it back on.
 //
 // One agent list at a time: while the team panel shows, the built-in agent list's rows
 // are hidden (AgentRow isHidden), and they come back when the panel is off. A hidden
@@ -39,7 +40,7 @@ const PREFIX = 'agent-factory:'
 const REFRESH_MS = 2000
 const KEEP = 40
 const LIVE = new Set(['pending', 'running', 'waiting', 'idle'])
-const ARGS = 'on, off, pane, sidebar, live or folded'
+const ARGS = 'pane, live, folded or off'
 
 const COLORS = { chief: '#e5534b', lead: '#4c8fe8', worker: '#3fb27f', brain: '#a979e6' } as const
 const GREY = '#8a92a3'
@@ -314,7 +315,7 @@ function rows($: EngineInterface, e: any, shown: Row[], members: Member[], now: 
 
 export const register: Register = (on, options) => {
   const defaultOn = options.team_panel !== false
-  const defaultLayout = layoutOf(options.team_panel_layout) ?? 'sidebar'
+  const defaultLayout = layoutOf(options.team_panel_layout) ?? 'pane'
   const dataDir = options.data_dir
 
   on('session.start', async ($, e, next) => {
@@ -358,41 +359,33 @@ export const register: Register = (on, options) => {
   // only runs (and explains) where this module isn't loaded.
   on('command.run', { command: 'agent-factory:panel' }, async ($, e) => {
     const arg = e.args.trim().toLowerCase()
-    if (arg === 'on' || arg === 'off') {
-      await update($, override, () => arg)
-      return { text: 'Team panel ' + arg + ' for this session.' }
-    }
-    if (arg === 'pane') {
-      await update($, override, () => 'on')
-      await update($, paneDismissed, () => false)
-      const opened = await openPane($)
-      void refreshPane($)
-      return { text: opened.isPlaced ? 'Team pane opened.' : 'Team pane will open when the window is wide enough.' }
+    if (arg === 'off') {
+      await update($, override, () => 'off')
+      return { text: 'Team panel off for this session. /agent-factory:panel pane, live or folded turns it back on.' }
     }
     const layout = layoutOf(arg)
     if (layout) {
       await update($, override, () => 'on')
       await update($, layoutOverride, () => layout)
-      if (layout === 'sidebar') {
+      if (layout === 'pane') {
+        // Asked for, the pane opens at any width: docked beside the transcript in a
+        // fullscreen terminal from 110 columns, above the prompt otherwise.
         await update($, paneDismissed, () => false)
-        if (e.presentation?.isFullscreen === false) {
-          return { text: 'Team panel layout: sidebar for this session. This terminal is not fullscreen, so it has no sidebar: the band shows the live layout.' }
-        }
         const opened = await openPane($)
         void refreshPane($)
-        const narrow = (e.presentation?.columns ?? DOCK_COLUMNS) < DOCK_COLUMNS
+        const docks = e.presentation?.isFullscreen !== false && (e.presentation?.columns ?? DOCK_COLUMNS) >= DOCK_COLUMNS
         return {
-          text:
-            'Team panel layout: sidebar for this session.' +
-            (!opened.isPlaced
-              ? ' The pane docks when the window is wide enough.'
-              : narrow
-                ? ' Below ' + DOCK_COLUMNS + ' columns the pane sits above the prompt with the live roles; widen the window to dock it.'
-                : ''),
+          text: !opened.isPlaced
+            ? 'Team pane will open when the window is wide enough.'
+            : docks
+              ? 'Team pane opened.'
+              : 'Team pane opened above the prompt, with the roles still working. A fullscreen terminal at least ' +
+                DOCK_COLUMNS +
+                ' columns wide docks it beside the transcript instead.',
         }
       }
       // Off the terminal the side pane stays whatever the layout; in it, the band
-      // takes over from the sidebar.
+      // takes over from the pane.
       const surfaces = await $.session.surfaces()
       if (surfaces.every(s => s === 'terminal') && (await $.ui.panes()).some(p => p.id === PANE)) {
         await $.ui.close({ id: PANE })
@@ -430,7 +423,7 @@ export const register: Register = (on, options) => {
     if (await read($, panePlaced)) {
       return summaryLine
     }
-    if (layout === 'sidebar') {
+    if (layout === 'pane') {
       // Only a fullscreen terminal docks a pane; elsewhere an unasked one would sit
       // inline above the prompt, a second band. Unasked, the engine places it from
       // 144 columns and leaves it waiting below that.
@@ -485,7 +478,7 @@ export const register: Register = (on, options) => {
     const names = headings(groups)
     const now = await $.clock.now()
     // Inline, the pane sits above the prompt in the band's place: only the live roles.
-    const layout: Layout = e.props.placement === 'inline' ? 'live' : 'sidebar'
+    const layout: Layout = e.props.placement === 'inline' ? 'live' : 'pane'
     return (
       <Box flexDirection="column">
         {groups.map((g, i) => {

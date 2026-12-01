@@ -2,7 +2,7 @@ import { describe, expect, mock, test } from 'claude-code/testing'
 
 import type { Chief, Member } from '../types'
 import { STALE_MS, headings, liveChiefs, parseChief, teamsDir } from '../hooks/team-share'
-import { LINGER_MS, fit, settle, summary, visible } from '../hooks/team-view'
+import { LINGER_MS, fit, layoutOf, settle, summary, visible } from '../hooks/team-view'
 
 const T0 = 1_000_000
 
@@ -36,7 +36,7 @@ describe('quiet members drop off', () => {
 
     const gone = settle(later, T0 + LINGER_MS)
     expect(gone.every(m => m.hidden)).toBe(true)
-    expect(visible(gone, 'sidebar')).toEqual([])
+    expect(visible(gone, 'pane')).toEqual([])
     // The history is kept: only the drawing leaves them out.
     expect(gone.length).toBe(6)
   })
@@ -86,13 +86,13 @@ describe('layouts', () => {
     expect(rows.find(r => r.m.id === 'l1')!.folded).toBe(0)
   })
 
-  test('sidebar shows every member not yet hidden', async () => {
-    expect(visible(working(), 'sidebar').length).toBe(7)
+  test('pane shows every member not yet hidden', async () => {
+    expect(visible(working(), 'pane').length).toBe(7)
   })
 
   test('a band with no room keeps working rows ahead of old finished ones', async () => {
     const team = working()
-    expect(names(fit(visible(team, 'sidebar'), team, 2))).toEqual(['l1', 'w2'])
+    expect(names(fit(visible(team, 'pane'), team, 2))).toEqual(['l1', 'w2'])
   })
 
   test('the summary counts members that dropped off', async () => {
@@ -164,7 +164,7 @@ const WORKING = () =>
   )
 const WIDE = { columns: 160, rows: 50, isFullscreen: true }
 
-describe('the sidebar layout (the default)', () => {
+describe('the pane layout (the default)', () => {
   test('with the pane placed, the band is the summary line alone', async ($, on) => {
     seed(on, { chiefActive: true, team: WORKING(), panePlaced: true })
     const opens: unknown[] = []
@@ -374,4 +374,29 @@ test('the grouped pane draws on every surface', async ($, on) => {
     expect(await ui.find({ type: 'Text', text: /^lead-design$/ })).toBeDefined()
     await ui.unmount()
   }
+})
+
+describe('the panel command', () => {
+  test('takes pane, live, folded or off, and no longer on or sidebar', async ($, on) => {
+    seed(on, {})
+    const writes: Record<string, unknown> = {}
+    on('state.set', (_: unknown, e: { key: string; value: unknown }) => ((writes[e.key] = e.value), { value: { isSet: true, version: 2 } }))
+    const loose = on as any
+    loose('session.surfaces', () => ({ value: ['terminal'] }))
+    loose('ui.panes', () => ({ value: [] }))
+    const run = (args: string) =>
+      ($ as any).command.run({ command: 'agent-factory:panel', args, presentation: { isFullscreen: true, columns: 160 } })
+
+    expect((await run('off')).text).toMatch(/^Team panel off/)
+    expect(writes.panelOverride).toBe('off')
+    expect((await run('folded')).text).toBe('Team panel layout: folded for this session.')
+    expect(writes.panelOverride).toBe('on')
+    expect(writes.panelLayout).toBe('folded')
+    expect((await run('on')).text).toMatch(/Use \/agent-factory:panel pane, live, folded or off\.$/)
+  })
+
+  test('an old sidebar value means the pane', async () => {
+    expect(layoutOf('sidebar')).toBe('pane')
+    expect(layoutOf('on')).toBe(null)
+  })
 })
