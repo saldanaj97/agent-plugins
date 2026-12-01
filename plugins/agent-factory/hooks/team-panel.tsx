@@ -28,6 +28,8 @@ import type { Layout, Row } from './team-view'
 
 const PANE = 'team'
 const PANE_COLUMNS = 40
+// The fullscreen terminal docks a pane beside the transcript from this width.
+const DOCK_COLUMNS = 110
 const PREFIX = 'agent-factory:'
 const REFRESH_MS = 2000
 const KEEP = 40
@@ -43,6 +45,9 @@ const override = atom({ plugin: 'agent-factory', key: 'panelOverride' } as const
 const layoutOverride = atom({ plugin: 'agent-factory', key: 'panelLayout' } as const, 'none')
 const team = atom({ plugin: 'agent-factory', key: 'team' } as const, [], { shape: 'team-1' })
 const paneDismissed = atom({ plugin: 'agent-factory', key: 'paneDismissed' } as const, false)
+// Whether a surface draws the team pane now. The tick keeps it, so the band redraws
+// when the pane is placed or closed; `$.ui.panes()` alone is no subscription.
+const panePlaced = atom({ plugin: 'agent-factory', key: 'panePlaced' } as const, false)
 
 type Rank = keyof typeof COLORS
 
@@ -131,7 +136,20 @@ async function panelShowing($: EngineInterface, defaultOn: boolean) {
   return (await read($, chiefActive)) || (await read($, team)).length > 0
 }
 
+async function refreshPane($: EngineInterface) {
+  let placed = false
+  try {
+    placed = (await $.ui.panes()).some(p => p.id === PANE && p.isPlaced)
+  } catch {
+    return
+  }
+  if (placed !== (await read($, panePlaced))) {
+    await update($, panePlaced, () => placed)
+  }
+}
+
 async function refresh($: EngineInterface) {
+  await refreshPane($)
   let agents: AgentInfo[] = []
   try {
     agents = await $.agent.list()
@@ -247,10 +265,12 @@ export const register: Register = (on, options) => {
 
   // A pane the person closed stays closed until they ask for it again.
   on('ui.close', async ($, e, next) => {
-    if (e.id === PANE && e.origin.kind === 'person') {
-      await update($, paneDismissed, () => true)
+    const result = await next(e)
+    if (e.id === PANE) {
+      await update($, panePlaced, () => false)
+      if (e.origin.kind === 'person') await update($, paneDismissed, () => true)
     }
-    return next(e)
+    return result
   })
 
   // /agent-factory:panel is the plugin's panel skill; answering it here means the skill
@@ -265,6 +285,7 @@ export const register: Register = (on, options) => {
       await update($, override, () => 'on')
       await update($, paneDismissed, () => false)
       const opened = await openPane($)
+      void refreshPane($)
       return { text: opened.isPlaced ? 'Team pane opened.' : 'Team pane will open when the window is wide enough.' }
     }
     const layout = layoutOf(arg)
@@ -274,11 +295,19 @@ export const register: Register = (on, options) => {
       if (layout === 'sidebar') {
         await update($, paneDismissed, () => false)
         if (e.presentation?.isFullscreen === false) {
-          return { text: 'Team panel layout: sidebar for this session. This terminal has no sidebar, so the band shows the live layout.' }
+          return { text: 'Team panel layout: sidebar for this session. This terminal is not fullscreen, so it has no sidebar: the band shows the live layout.' }
         }
         const opened = await openPane($)
+        void refreshPane($)
+        const narrow = (e.presentation?.columns ?? DOCK_COLUMNS) < DOCK_COLUMNS
         return {
-          text: 'Team panel layout: sidebar for this session.' + (opened.isPlaced ? '' : ' The pane docks when the window is wide enough.'),
+          text:
+            'Team panel layout: sidebar for this session.' +
+            (!opened.isPlaced
+              ? ' The pane docks when the window is wide enough.'
+              : narrow
+                ? ' Below ' + DOCK_COLUMNS + ' columns the pane sits above the prompt with the live roles; widen the window to dock it.'
+                : ''),
         }
       }
       // Off the terminal the side pane stays whatever the layout; in it, the band
@@ -306,7 +335,7 @@ export const register: Register = (on, options) => {
     // Off the terminal, the tree lives in the side pane; open it unless the person
     // closed it.
     if (surface !== 'terminal') {
-      if (members.length > 0 && !(await read($, paneDismissed)) && !(await $.ui.panes()).some(p => p.id === PANE)) {
+      if (members.length > 0 && !(await read($, paneDismissed)) && !(await read($, panePlaced))) {
         void openPane($)
       }
       return summaryLine
@@ -315,14 +344,16 @@ export const register: Register = (on, options) => {
       return summaryLine
     }
     let layout = await layoutFor($, defaultLayout)
+    // A placed pane holds the rows (docked, the tree; inline, the live roles), so the
+    // band keeps to its summary line whatever the layout.
+    if (await read($, panePlaced)) {
+      return summaryLine
+    }
     if (layout === 'sidebar') {
-      const pane = (await $.ui.panes()).find(p => p.id === PANE)
-      if (pane?.isPlaced && e.viewport?.isFullscreen === true) {
-        return summaryLine
-      }
-      // Only a fullscreen terminal docks a pane; elsewhere it would sit inline above
-      // the prompt, a second band.
-      if (!pane && e.viewport?.isFullscreen === true && !(await read($, paneDismissed))) {
+      // Only a fullscreen terminal docks a pane; elsewhere an unasked one would sit
+      // inline above the prompt, a second band. Unasked, the engine places it from
+      // 144 columns and leaves it waiting below that.
+      if (e.viewport?.isFullscreen === true && !(await read($, paneDismissed))) {
         void openPane($)
       }
       layout = 'live'
@@ -361,7 +392,8 @@ export const register: Register = (on, options) => {
       return <Text dimColor>No factory roles running in this session yet.</Text>
     }
     const now = await $.clock.now()
-    const list = visible(members, 'sidebar')
+    // Inline, the pane sits above the prompt in the band's place: only the live roles.
+    const list = visible(members, e.props.placement === 'inline' ? 'live' : 'sidebar')
     return (
       <Box flexDirection="column">
         <Text color={COLORS.chief} bold>{'chief · ' + (await projectName($))}</Text>

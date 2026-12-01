@@ -20,6 +20,7 @@ declare module 'claude-code' {
       panelLayout: string
       team: Shaped<Member[]>
       paneDismissed: boolean
+      panePlaced: boolean
     }
   }
 }

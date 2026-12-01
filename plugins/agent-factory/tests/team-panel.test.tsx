@@ -154,3 +154,74 @@ test('the folded band shows a finished lead as one row', async ($, on) => {
   expect(await ui.find({ type: 'Text', text: /^worker-verifier$/ })).toBeUndefined()
   await ui.unmount()
 })
+
+const WORKING = () =>
+  settle(
+    [member('b1', 'brain', 'idle'), member('l1', 'lead-eng', 'waiting'), member('w1', 'worker-tester', 'completed', 'l1'), member('w2', 'worker-implementer', 'running', 'l1')],
+    T0,
+  )
+const WIDE = { columns: 160, rows: 50, isFullscreen: true }
+
+describe('the sidebar layout (the default)', () => {
+  test('with the pane placed, the band is the summary line alone', async ($, on) => {
+    seed(on, { chiefActive: true, team: WORKING(), panePlaced: true })
+    const opens: unknown[] = []
+    on('ui.open', (_: unknown, e: unknown) => (opens.push(e), { value: { isPlaced: true } }))
+    const ui = await $.ui.mount({ ...BAND, surface: 'terminal', viewport: WIDE })
+    expect(await ui.find({ type: 'Text', text: /chief · career-ops-client/ })).toBeDefined()
+    expect(await ui.find({ type: 'Text', text: /^lead-eng$/ })).toBeUndefined()
+    expect(opens.length).toBe(0)
+    await ui.unmount()
+  })
+
+  test('with no pane placed, the band shows the live roles and asks for the pane', async ($, on) => {
+    seed(on, { chiefActive: true, team: WORKING() })
+    const opens: { id: string }[] = []
+    on('ui.open', (_: unknown, e: { id: string }) => (opens.push(e), { value: { isPlaced: false, reason: 'narrow' } }))
+    const ui = await $.ui.mount({ ...BAND, surface: 'terminal', viewport: WIDE })
+    expect(await ui.find({ type: 'Text', text: /^worker-implementer$/ })).toBeDefined()
+    expect(await ui.find({ type: 'Text', text: /^worker-tester$/ })).toBeUndefined()
+    expect(opens.map(o => o.id)).toEqual(['team'])
+    await ui.unmount()
+  })
+
+  test('a pane the person closed is not opened again', async ($, on) => {
+    seed(on, { chiefActive: true, team: WORKING(), paneDismissed: true })
+    const opens: unknown[] = []
+    on('ui.open', (_: unknown, e: unknown) => (opens.push(e), { value: { isPlaced: true } }))
+    const ui = await $.ui.mount({ ...BAND, surface: 'terminal', viewport: WIDE })
+    expect(await ui.find({ type: 'Text', text: /^worker-implementer$/ })).toBeDefined()
+    expect(opens.length).toBe(0)
+    await ui.unmount()
+  })
+
+  test('a main-screen terminal gets no pane, only the live band', async ($, on) => {
+    seed(on, { chiefActive: true, team: WORKING() })
+    const opens: unknown[] = []
+    on('ui.open', (_: unknown, e: unknown) => (opens.push(e), { value: { isPlaced: true } }))
+    const ui = await $.ui.mount({ ...BAND, surface: 'terminal', viewport: { ...WIDE, isFullscreen: false } })
+    expect(await ui.find({ type: 'Text', text: /^worker-implementer$/ })).toBeDefined()
+    expect(opens.length).toBe(0)
+    await ui.unmount()
+  })
+})
+
+const PANE = {
+  plugin: 'agent-factory',
+  component: 'Pane',
+  requestId: 'team',
+  props: { title: 'Team', isFocused: false, bodyColumns: 40, scroll: { offset: 0, bodyRows: 20 }, view: {} },
+} as const
+
+test('the docked pane shows every role not yet hidden; inline, only the live ones', async ($, on) => {
+  seed(on, { chiefActive: true, team: WORKING() })
+  const docked = await $.ui.mount({ ...PANE, props: { ...PANE.props, placement: 'dock' }, surface: 'terminal' })
+  expect(await docked.find({ type: 'Text', text: /^worker-tester$/ })).toBeDefined()
+  expect(await docked.find({ type: 'Text', text: /^brain$/ })).toBeDefined()
+  await docked.unmount()
+
+  const inline = await $.ui.mount({ ...PANE, props: { ...PANE.props, placement: 'inline' }, surface: 'terminal' })
+  expect(await inline.find({ type: 'Text', text: /^worker-implementer$/ })).toBeDefined()
+  expect(await inline.find({ type: 'Text', text: /^worker-tester$/ })).toBeUndefined()
+  await inline.unmount()
+})
