@@ -101,7 +101,7 @@ Where to run it:
 | Any terminal | A new window or tab with the command above |
 | tmux | `tmux split-window -h -l 45 ~/.agent-factory/bin/agent-factory team`, or bind it: `bind-key T split-window -h -l 45 '~/.agent-factory/bin/agent-factory team'` in `~/.tmux.conf` |
 | iTerm2, VS Code, Warp, Ghostty | Split the terminal and run the command in the new split |
-| Windows | Any terminal. Python on Windows has no curses, so the view reprints every second and doesn't fold. Windows can refuse to make the link in step 1; then run `python <plugin folder>\\bin\\agent-factory team` (`echo $AGENT_FACTORY_BIN` in a session prints that folder) |
+| Windows | Any terminal. Python on Windows has no curses, so the view reprints every second and doesn't fold. Windows can refuse to make the link in step 1; then run `python <plugin folder>\bin\agent-factory team` (`echo $AGENT_FACTORY_BIN` in a session prints that folder) |
 
 To make it shorter to type, add an alias to your shell profile: `alias af-team="$HOME/.agent-factory/bin/agent-factory team"`. With the `summary` layout, `/agent-factory:panel` with no argument also prints the command.
 
