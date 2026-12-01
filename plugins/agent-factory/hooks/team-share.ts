@@ -13,15 +13,20 @@ export const HEARTBEAT_MS = 10_000
 export const STALE_MS = 30_000
 
 // The factory's data folder, as lib/agent_factory/paths.py resolves it for a session
-// that hasn't overridden it: the data_dir option, else ~/.agent-factory. The home is the
-// parent of Claude Code's configuration folder, the one path a plugin is told.
-export function teamsDir(dataDirOption: unknown, configRoot: string | undefined): string | null {
+// that hasn't overridden it: the data_dir option (with ~ expanded), else ~/.agent-factory.
+// Null where no absolute folder comes of it: sharing is then off rather than writing
+// under whatever folder the session happens to be in.
+export function teamsDir(dataDirOption: unknown, home: string | undefined): string | null {
+  const homeDir = home && home.startsWith('/') ? home.replace(/\/+$/, '') : null
+  let base: string | null = null
   if (typeof dataDirOption === 'string' && dataDirOption.trim()) {
-    return dataDirOption.trim().replace(/\/+$/, '') + '/teams'
+    const raw = dataDirOption.trim()
+    base = raw === '~' || raw.startsWith('~/') ? (homeDir ? homeDir + raw.slice(1) : null) : raw
+  } else {
+    base = homeDir ? homeDir + '/.agent-factory' : null
   }
-  if (!configRoot) return null
-  const home = configRoot.replace(/\/+$/, '').replace(/\/[^/]+$/, '')
-  return home ? home + '/.agent-factory/teams' : null
+  if (!base || !base.startsWith('/')) return null
+  return base.replace(/\/+$/, '') + '/teams'
 }
 
 function isMember(v: unknown): v is Member {

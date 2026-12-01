@@ -234,8 +234,12 @@ function chief(sessionId: string, project: string, members: Member[], extra: Par
 
 describe('sharing teams between sessions', () => {
   test('the teams folder follows the data_dir option, else ~/.agent-factory', async () => {
-    expect(teamsDir('/data/af/', '/Users/me/.claude')).toBe('/data/af/teams')
-    expect(teamsDir('', '/Users/me/.claude')).toBe('/Users/me/.agent-factory/teams')
+    expect(teamsDir('/data/af/', '/Users/me')).toBe('/data/af/teams')
+    expect(teamsDir('~/af', '/Users/me')).toBe('/Users/me/af/teams')
+    expect(teamsDir('', '/Users/me/')).toBe('/Users/me/.agent-factory/teams')
+    // Never a folder relative to wherever the session runs.
+    expect(teamsDir('af', '/Users/me')).toBe(null)
+    expect(teamsDir('~/af', undefined)).toBe(null)
     expect(teamsDir(undefined, undefined)).toBe(null)
   })
 
@@ -308,7 +312,7 @@ test('a refresh shares this team and reads the other chiefs while the pane is op
   const clock = mock.clock(on, { now: T0 })
   on('session.root', () => ({ value: '/work/career-ops-client' }))
   on('session.id', () => ({ value: 'self-1234' }))
-  loose('session.info', () => ({ value: { configRoot: '/Users/me/.claude' } }))
+  mock.env(on, { HOME: '/Users/me' })
   const runs: (readonly string[])[] = []
   loose('process.run', (_: unknown, e: { argv: readonly string[] }) => (runs.push(e.argv), { value: { exitCode: 0, stdout: '', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }))
   loose('ui.panes', () => ({ value: [{ id: 'team', title: 'Team', isShown: true, isFocused: false, isPlaced: true }] }))
@@ -331,9 +335,43 @@ test('a refresh shares this team and reads the other chiefs while the pane is op
   await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
   await clock.advance(2000)
 
-  expect(runs[0]).toEqual(['mkdir', '-p', '/Users/me/.agent-factory/teams'])
+  expect(runs).toEqual([
+    ['mkdir', '-p', '/Users/me/.agent-factory/teams'],
+    ['find', '/Users/me/.agent-factory/teams', '-maxdepth', '1', '-name', '*.json', '-mtime', '+1', '-delete'],
+  ])
   const mine = JSON.parse(written['/Users/me/.agent-factory/teams/self-1234.json']!)
   expect(mine.project).toBe('career-ops-client')
   expect(mine.members.map((m: Member) => m.name)).toEqual(['lead-eng'])
   expect((store.others as Chief[]).map(c => c.project)).toEqual(['atlaris'])
+})
+
+test('a session with no chief and no pane leaves the teams folder alone', async ($, on) => {
+  on('state.get', () => ({ value: { value: undefined, version: 0 } }))
+  on('session.root', () => ({ value: '/work/other' }))
+  const clock = mock.clock(on, { now: T0 })
+  mock.env(on, { HOME: '/Users/me' })
+  const loose = on as any
+  const touched: string[] = []
+  loose('process.run', (_: unknown, e: { argv: readonly string[] }) => (touched.push(e.argv.join(' ')), { value: { exitCode: 0, stdout: '', stderr: '' } }))
+  loose('fs.write', (_: unknown, e: { path: string }) => (touched.push(e.path), { value: undefined }))
+  loose('fs.list', () => (touched.push('list'), { value: [] }))
+  loose('ui.panes', () => ({ value: [] }))
+  loose('agent.list', () => ({ value: [] }))
+  on('session.start', (_: unknown, e: { cwd: string }) => ({ cwd: e.cwd }))
+  loose('session.end', (_: unknown, e: { sessionId: string }) => ({ sessionId: e.sessionId }))
+
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  await clock.advance(4000)
+  await ($ as any).session.end({ reason: 'other', sessionId: 's', resume: { id: 's' } })
+  expect(touched).toEqual([])
+})
+
+test('the grouped pane draws on every surface', async ($, on) => {
+  seed(on, { chiefActive: true, team: WORKING(), others: [chief('e2fc5038', 'atlaris', [member('l9', 'lead-design', 'running')])] })
+  for (const surface of ['terminal', 'desktop', 'vscode', 'mobile'] as const) {
+    const ui = await $.ui.mount({ ...PANE, props: { ...PANE.props, placement: 'dock' }, surface })
+    expect(await ui.find({ type: 'Text', text: /chief · atlaris/ })).toBeDefined()
+    expect(await ui.find({ type: 'Text', text: /^lead-design$/ })).toBeDefined()
+    await ui.unmount()
+  }
 })

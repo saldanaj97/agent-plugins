@@ -56,9 +56,13 @@ const panePlaced = atom({ plugin: 'agent-factory', key: 'panePlaced' } as const,
 const others = atom({ plugin: 'agent-factory', key: 'others' } as const, [], { shape: 'chiefs-1' })
 const collapsed = atom({ plugin: 'agent-factory', key: 'collapsed' } as const, [])
 
-// Where this session shares its team, resolved once per load. A reload starts it over.
+// Where this session shares its team, resolved on first need. A failure is tried again
+// after SHARE_RETRY_MS; a reload starts it all over.
 type Share = { dir: string; sessionId: string; lastText: string; lastWrite: number }
-let share: Share | null | undefined
+let share: Share | undefined
+let shareFailedAt = -Infinity
+let shareLogged = false
+const SHARE_RETRY_MS = 60_000
 
 type Rank = keyof typeof COLORS
 
@@ -162,20 +166,33 @@ async function refreshPane($: EngineInterface): Promise<boolean> {
   return panes.some(p => p.id === PANE)
 }
 
-async function shareFor($: EngineInterface, dataDir: unknown): Promise<Share | null> {
-  if (share !== undefined) return share
+async function shareFor($: EngineInterface, dataDir: unknown, now: number): Promise<Share | null> {
+  if (share) return share
+  if (now - shareFailedAt < SHARE_RETRY_MS) return null
+  let why = ''
   try {
-    const info = await $.session.info()
-    const dir = teamsDir(dataDir, info.configRoot)
-    if (!dir) return (share = null)
-    const made = await $.process.run(['mkdir', '-p', dir])
-    share = made.exitCode === 0 ? { dir, sessionId: await $.session.id(), lastText: '', lastWrite: 0 } : null
-    // Files of sessions gone for over a day: nothing reads them any more.
-    if (share) void $.process.run(['find', dir, '-maxdepth', '1', '-name', '*.json', '-mtime', '+1', '-delete']).catch(() => undefined)
-  } catch {
-    share = null
+    const dir = teamsDir(dataDir, await $.env.get('HOME'))
+    if (!dir) {
+      why = 'no absolute data folder (set HOME, or an absolute data_dir option)'
+    } else {
+      const made = await $.process.run(['mkdir', '-p', dir])
+      if (made.exitCode === 0) {
+        share = { dir, sessionId: await $.session.id(), lastText: '', lastWrite: 0 }
+        // Files of sessions gone for over a day: nothing reads them any more.
+        void $.process.run(['find', dir, '-maxdepth', '1', '-name', '*.json', '-mtime', '+1', '-delete']).catch(() => undefined)
+        return share
+      }
+      why = 'could not make ' + dir + ': ' + made.stderr.trim()
+    }
+  } catch (err) {
+    why = String(err)
   }
-  return share
+  shareFailedAt = now
+  if (!shareLogged) {
+    shareLogged = true
+    $.ui.log('agent-factory: the team pane shows only this session; sharing teams failed: ' + why)
+  }
+  return null
 }
 
 async function publish($: EngineInterface, s: Share, members: Member[], now: number, ended = false) {
@@ -219,11 +236,12 @@ async function refresh($: EngineInterface, dataDir: unknown) {
   if (!sameTeam(before, members)) {
     await update($, team, () => members)
   }
-  const s = await shareFor($, dataDir)
-  if (!s) return
-  await publish($, s, members, now)
-  // Other sessions' chiefs are read only while this session's team pane is open.
-  const next = paneOpen ? await readChiefs($, s.dir, s.sessionId, now) : []
+  // Only a session with a chief or a team shares it, and only one whose team pane is
+  // open reads the others': any other session leaves the folder alone.
+  const sharing = (await read($, chiefActive)) || members.length > 0
+  const s = sharing || paneOpen ? await shareFor($, dataDir, now) : null
+  if (s && sharing) await publish($, s, members, now)
+  const next = s && paneOpen ? await readChiefs($, s.dir, s.sessionId, now) : []
   if (!sameChiefs(await read($, others), next)) {
     await update($, others, () => next)
   }
@@ -321,8 +339,8 @@ export const register: Register = (on, options) => {
 
   // Tell the other sessions' panes this chief is gone, rather than leave it to go stale.
   on('session.end', async ($, e, next) => {
-    const s = await shareFor($, dataDir)
-    if (s) await publish($, s, [], await $.clock.now(), true)
+    // Only a session that shared a team says it ended.
+    if (share && share.lastWrite > 0) await publish($, share, [], await $.clock.now(), true)
     return next(e)
   })
 
@@ -470,7 +488,7 @@ export const register: Register = (on, options) => {
     const layout: Layout = e.props.placement === 'inline' ? 'live' : 'sidebar'
     return (
       <Box flexDirection="column">
-        {groups.map(g => {
+        {groups.map((g, i) => {
           const isFolded = folded.includes(g.sessionId)
           const s = summary(g.members)
           const counts = [
@@ -485,7 +503,7 @@ export const register: Register = (on, options) => {
             update($, collapsed, ids => (ids.includes(g.sessionId) ? ids.filter(id => id !== g.sessionId) : [...ids, g.sessionId]))
           return (
             <Box key={'g-' + g.sessionId} flexDirection="column">
-              <Button key={'fold-' + g.sessionId} onPress={toggle}>
+              <Button key={'fold-' + g.sessionId} onPress={toggle} {...(i < 9 ? { hotkey: String(i + 1) } : {})}>
                 <Text color={COLORS.chief} bold wrap="truncate-end">
                   {(isFolded ? '▸ ' : '▾ ') + 'chief · ' + (names.get(g.sessionId) ?? g.project) + (g.sessionId === self ? ' (here)' : '')}
                 </Text>
@@ -499,6 +517,9 @@ export const register: Register = (on, options) => {
             </Box>
           )
         })}
+        {groups.length > 1 ? (
+          <Text dimColor>{e.props.isFocused ? '1–9 fold a chief' : 'ctrl+x tab, then 1–9 folds a chief'}</Text>
+        ) : null}
       </Box>
     )
   })
