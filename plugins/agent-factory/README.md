@@ -101,11 +101,11 @@ Where to run it:
 | Any terminal | A new window or tab with the command above |
 | tmux | `tmux split-window -h -l 45 ~/.agent-factory/bin/agent-factory team`, or bind it: `bind-key T split-window -h -l 45 '~/.agent-factory/bin/agent-factory team'` in `~/.tmux.conf` |
 | iTerm2, VS Code, Warp, Ghostty | Split the terminal and run the command in the new split |
-| Windows | Any terminal. Python on Windows has no curses, so the view reprints every second and doesn't fold. Windows can refuse to make the link in step 1; then run `python <plugin folder>\bin\agent-factory team` (`echo $AGENT_FACTORY_BIN` in a session prints that folder) |
+| Windows | Any terminal. Python on Windows has no curses, so the view reprints every second and doesn't fold. Sessions running natively on Windows don't write their teams yet, so the view only shows sessions from macOS, Linux or WSL. Windows can refuse to make the link in step 1; then run `python <plugin folder>\bin\agent-factory team` (`echo $AGENT_FACTORY_BIN` in a session prints that folder) |
 
 To make it shorter to type, add an alias to your shell profile: `alias af-team="$HOME/.agent-factory/bin/agent-factory team"`. With the `summary` layout, `/agent-factory:panel` with no argument also prints the command.
 
-How it works: each session with a chief or a team writes its role names, statuses and labels to `<data folder>/teams/<session>.json`, every few seconds while it runs. The team view and the team pane read those files. A chief whose session closed drops off within 30 seconds, and files older than a day are deleted. Every chief's session needs this version of the plugin to appear.
+How it works: each session with a chief or a team writes its role names, statuses and labels to `<data folder>/teams/<session>.json`, every few seconds while it runs. The team view and the team pane read those files. A chief whose session closed drops off within 30 seconds, and files not written for a day are deleted. Every chief's session needs this version of the plugin to appear.
 
 ## How it learns
 

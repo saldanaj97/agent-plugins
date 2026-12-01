@@ -175,7 +175,7 @@ async function shareFor($: EngineInterface, dataDir: unknown, now: number): Prom
   if (now - shareFailedAt < SHARE_RETRY_MS) return null
   let why = ''
   try {
-    const dir = teamsDir(dataDir, await $.env.get('HOME'))
+    const dir = teamsDir(dataDir, await $.env.get('HOME'), await $.env.get('AGENT_FACTORY_DATA'))
     if (!dir) {
       why = 'no absolute data folder (set HOME, or an absolute data_dir option)'
     } else {
@@ -183,7 +183,7 @@ async function shareFor($: EngineInterface, dataDir: unknown, now: number): Prom
       if (made.exitCode === 0) {
         share = { dir, sessionId: await $.session.id(), lastText: '', lastWrite: 0 }
         // Files of sessions gone for over a day: nothing reads them any more.
-        void $.process.run(['find', dir, '-maxdepth', '1', '-name', '*.json', '-mtime', '+1', '-delete']).catch(() => undefined)
+        void $.process.run(['find', dir, '-maxdepth', '1', '-name', '*.json', '-mmin', '+1440', '-delete']).catch(() => undefined)
         return share
       }
       why = 'could not make ' + dir + ': ' + made.stderr.trim()
@@ -399,7 +399,7 @@ export const register: Register = (on, options) => {
     const current = await layoutFor($, defaultLayout)
     let watchHint = ''
     if (current === 'summary') {
-      const dir = teamsDir(dataDir, await $.env.get('HOME'))
+      const dir = teamsDir(dataDir, await $.env.get('HOME'), await $.env.get('AGENT_FACTORY_DATA'))
       const cli = dir ? dir.replace(/\/teams$/, '/bin/agent-factory') : 'agent-factory'
       watchHint = ' To watch every chief in one place, run ' + cli + ' team in a terminal split or window of its own.'
     }
@@ -471,7 +471,7 @@ export const register: Register = (on, options) => {
   on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
     const { Box, Text, Button } = $.ui.resolve(e)
     if (!(await isOn($, defaultOn))) {
-      return <Text dimColor>Team panel is off. Turn it on with /agent-factory:panel on.</Text>
+      return <Text dimColor>Team panel is off. Turn it on with /agent-factory:panel pane.</Text>
     }
     const members = await read($, team)
     const isChief = await read($, chiefActive)

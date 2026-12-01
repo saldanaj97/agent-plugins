@@ -12,15 +12,16 @@ import type { Chief, Member } from '../types'
 export const HEARTBEAT_MS = 10_000
 export const STALE_MS = 30_000
 
-// The factory's data folder, as lib/agent_factory/paths.py resolves it for a session
-// that hasn't overridden it: the data_dir option (with ~ expanded), else ~/.agent-factory.
-// Null where no absolute folder comes of it: sharing is then off rather than writing
-// under whatever folder the session happens to be in.
-export function teamsDir(dataDirOption: unknown, home: string | undefined): string | null {
+// The factory's data folder, as lib/agent_factory/paths.py resolves it: AGENT_FACTORY_DATA,
+// then the data_dir option (each with ~ expanded), else ~/.agent-factory. Null where no
+// absolute folder comes of it: sharing is then off rather than writing under whatever
+// folder the session happens to be in.
+export function teamsDir(dataDirOption: unknown, home: string | undefined, envData?: string): string | null {
   const homeDir = home && home.startsWith('/') ? home.replace(/\/+$/, '') : null
   let base: string | null = null
-  if (typeof dataDirOption === 'string' && dataDirOption.trim()) {
-    const raw = dataDirOption.trim()
+  const chosen = typeof envData === 'string' && envData.trim() ? envData : dataDirOption
+  if (typeof chosen === 'string' && chosen.trim()) {
+    const raw = chosen.trim()
     base = raw === '~' || raw.startsWith('~/') ? (homeDir ? homeDir + raw.slice(1) : null) : raw
   } else {
     base = homeDir ? homeDir + '/.agent-factory' : null
@@ -87,8 +88,12 @@ export function sameChiefs(a: Chief[], b: Chief[]): boolean {
   return JSON.stringify(a) === JSON.stringify(b)
 }
 
+// The last copy of each file that parsed, so a file read halfway through being written
+// keeps its chief for that tick rather than dropping it and renumbering the headings.
+const lastGood = new Map<string, Chief>()
+
 // Reads the other sessions' fresh files. Rejects nothing: a folder or file it can't
-// read is left out.
+// read is left out, or kept as its last good copy.
 export async function readChiefs($: EngineInterface, dir: string, self: string, now: number): Promise<Chief[]> {
   let entries: Awaited<ReturnType<EngineInterface['fs']['list']>> = []
   try {
@@ -101,12 +106,18 @@ export async function readChiefs($: EngineInterface, dir: string, self: string, 
   )
   const chiefs: Chief[] = []
   for (const e of fresh) {
+    let c: Chief | null = null
     try {
-      const c = parseChief(await $.fs.read(dir + '/' + e.name))
-      if (c) chiefs.push(c)
+      c = parseChief(await $.fs.read(dir + '/' + e.name))
     } catch {
-      // Removed or being written: next tick.
+      // Removed or being written: the last good copy stands in.
     }
+    if (c) lastGood.set(e.name, c)
+    else c = lastGood.get(e.name) ?? null
+    if (c) chiefs.push(c)
+  }
+  for (const name of lastGood.keys()) {
+    if (!fresh.some(e => e.name === name)) lastGood.delete(name)
   }
   return liveChiefs(chiefs, self, now)
 }

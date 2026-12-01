@@ -287,13 +287,27 @@ def watch() -> int:
         return watch_plain()
 
     def run(scr):
-        curses.curs_set(0)
-        curses.use_default_colors()
+        # A terminal without cursor control or colors still gets the view, in plain text.
+        try:
+            curses.curs_set(0)
+        except curses.error:
+            pass
+        colors = curses.has_colors()
+        if colors:
+            try:
+                curses.use_default_colors()
+            except curses.error:
+                colors = False
         palette = {"chief": 1, "lead": 4, "worker": 2, "brain": 5, "amber": 3, "dim": 8, "key": 6}
         styles = {}
         for i, (name, color) in enumerate(palette.items(), start=1):
-            curses.init_pair(i, color if color < curses.COLORS else -1, -1)
-            attr = curses.color_pair(i)
+            attr = 0
+            if colors:
+                try:
+                    curses.init_pair(i, color if color < curses.COLORS else -1, -1)
+                    attr = curses.color_pair(i)
+                except curses.error:
+                    pass
             if name in ("chief", "lead"):
                 attr |= curses.A_BOLD
             if name == "dim":
@@ -339,6 +353,9 @@ def watch() -> int:
         curses.wrapper(run)
     except KeyboardInterrupt:
         pass
+    except curses.error:
+        # No usable terminal description (TERM=dumb, say): reprint instead.
+        return watch_plain()
     return 0
 
 

@@ -24,7 +24,7 @@
     "team_panel": {
       "type": "boolean",
       "title": "Team panel",
-      "description": "Show the live team panel (the chief, its leads and their workers) in the terminal, and as a side pane in the desktop app and VS Code. /agent-factory:panel on|off changes it for one session.",
+      "description": "Show the live team panel (the chief, its leads and their workers) in the terminal, and as a side pane in the desktop app and VS Code. /agent-factory:panel pane|summary|live|folded|off changes it for one session.",
       "default": true,
       "required": false
     },

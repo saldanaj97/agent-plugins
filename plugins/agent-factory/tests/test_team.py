@@ -115,3 +115,20 @@ class TeamViewTest(FactoryTestCase):
             self.assertEqual(team.watch(), 0)
         self.assertIn("1 ▾ chief · trading  1 working", out.getvalue())
         self.assertIn("Ctrl+C to close", out.getvalue())
+
+    def test_watch_without_a_usable_terminal_prints_the_view(self):
+        import curses
+        import io
+        from unittest import mock
+
+        self.write("aaaa1111", "trading", [member("l1", "lead-eng", "running")])
+
+        def no_terminal(_run):
+            raise curses.error("setupterm: could not find terminal")
+
+        out = io.StringIO()
+        real_plain = team.watch_plain
+        with mock.patch.object(curses, "wrapper", no_terminal), mock.patch("sys.stdout", out), \
+                mock.patch.object(team, "watch_plain", lambda: real_plain(clear=False, rounds=1)):
+            self.assertEqual(team.watch(), 0)
+        self.assertIn("1 ▾ chief · trading  1 working", out.getvalue())

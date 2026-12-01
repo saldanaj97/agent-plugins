@@ -1,7 +1,7 @@
 import { describe, expect, mock, test } from 'claude-code/testing'
 
 import type { Chief, Member } from '../types'
-import { STALE_MS, headings, liveChiefs, parseChief, teamsDir } from '../hooks/team-share'
+import { STALE_MS, headings, liveChiefs, parseChief, readChiefs, teamsDir } from '../hooks/team-share'
 import { LINGER_MS, fit, layoutOf, settle, summary, visible } from '../hooks/team-view'
 
 const T0 = 1_000_000
@@ -243,6 +243,26 @@ describe('sharing teams between sessions', () => {
     expect(teamsDir(undefined, undefined)).toBe(null)
   })
 
+  test('AGENT_FACTORY_DATA wins over the data_dir option, as it does for the CLI', async () => {
+    expect(teamsDir('/data/af', '/Users/me', '/tmp/x')).toBe('/tmp/x/teams')
+    expect(teamsDir('/data/af', '/Users/me', '~/x')).toBe('/Users/me/x/teams')
+    expect(teamsDir('/data/af', '/Users/me', ' ')).toBe('/data/af/teams')
+  })
+
+  test('a file caught halfway through being written keeps its last good copy', async () => {
+    const good = JSON.stringify(chief('bbbb', 'trading', [member('l1', 'lead-eng', 'running')], { updatedAt: T0 }))
+    let text = good
+    const fake = {
+      fs: {
+        list: async () => [{ name: 'bbbb.json', kind: 'file', mtimeMs: T0 }],
+        read: async () => text,
+      },
+    } as any
+    expect((await readChiefs(fake, '/d', 'self', T0)).map(c => c.sessionId)).toEqual(['bbbb'])
+    text = good.slice(0, 20)
+    expect((await readChiefs(fake, '/d', 'self', T0)).map(c => c.sessionId)).toEqual(['bbbb'])
+  })
+
   test('a half-written or foreign file is not a chief', async () => {
     expect(parseChief('{"sessionId":"a"')).toBe(null)
     expect(parseChief(JSON.stringify({ sessionId: 'a', project: 'p', updatedAt: 1, members: [{ id: 1 }] }))).toBe(null)
@@ -337,7 +357,7 @@ test('a refresh shares this team and reads the other chiefs while the pane is op
 
   expect(runs).toEqual([
     ['mkdir', '-p', '/Users/me/.agent-factory/teams'],
-    ['find', '/Users/me/.agent-factory/teams', '-maxdepth', '1', '-name', '*.json', '-mtime', '+1', '-delete'],
+    ['find', '/Users/me/.agent-factory/teams', '-maxdepth', '1', '-name', '*.json', '-mmin', '+1440', '-delete'],
   ])
   const mine = JSON.parse(written['/Users/me/.agent-factory/teams/self-1234.json']!)
   expect(mine.project).toBe('career-ops-client')
