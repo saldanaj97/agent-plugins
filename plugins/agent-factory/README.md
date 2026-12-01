@@ -7,8 +7,8 @@ It runs wherever Claude Code loads plugins: the terminal, the desktop app and VS
 ## Install
 
 ```sh
-claude plugin marketplace add saldanaj97/agent-factory-plugin
-claude plugin install agent-factory@agent-factory
+claude plugin marketplace add saldanaj97/agent-plugins
+claude plugin install agent-factory@agent-plugins
 ```
 
 ## First run
@@ -214,13 +214,13 @@ The plugin puts `agent-factory` on the Bash tool's PATH, so roles and your sessi
 ## Update and uninstall
 
 ```sh
-claude plugin marketplace update agent-factory
-claude plugin update agent-factory@agent-factory
+claude plugin marketplace update agent-plugins
+claude plugin update agent-factory@agent-plugins
 ```
 
 Restart Claude Code after updating. Updates never touch the data folder.
 
-`claude plugin uninstall agent-factory@agent-factory` removes the plugin and leaves the data folder. To erase what the factory learned, delete the folder that `agent-factory paths` prints (`~/.agent-factory` unless you changed it).
+`claude plugin uninstall agent-factory@agent-plugins` removes the plugin and leaves the data folder. To erase what the factory learned, delete the folder that `agent-factory paths` prints (`~/.agent-factory` unless you changed it).
 
 ## Troubleshooting
 
