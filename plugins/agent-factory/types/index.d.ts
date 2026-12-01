@@ -12,6 +12,17 @@ export type Member = {
   hidden?: boolean
 }
 
+// Another session's chief and team, as it shares them through the data folder.
+export type Chief = {
+  sessionId: string
+  project: string
+  branch: string | null
+  chiefActive: boolean
+  members: Member[]
+  updatedAt: number
+  ended?: boolean
+}
+
 declare module 'claude-code' {
   interface PluginState {
     'agent-factory': {
@@ -21,6 +32,10 @@ declare module 'claude-code' {
       team: Shaped<Member[]>
       paneDismissed: boolean
       panePlaced: boolean
+      // Other sessions' chiefs, for the team pane.
+      others: Shaped<Chief[]>
+      // Session ids whose heading the person folded in the team pane.
+      collapsed: string[]
     }
   }
 }

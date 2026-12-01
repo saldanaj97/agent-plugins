@@ -1,7 +1,8 @@
 import { atom, read, update } from 'claude-code'
 import type { AgentInfo, EngineInterface, Register } from 'claude-code'
 
-import type { Member } from '../types'
+import type { Chief, Member } from '../types'
+import { HEARTBEAT_MS, headings, readChiefs, sameChiefs, teamsDir } from './team-share'
 import { fit, layoutOf, liveChildren, ordered, settle, summary, visible } from './team-view'
 import type { Layout, Row } from './team-view'
 
@@ -17,6 +18,10 @@ import type { Layout, Row } from './team-view'
 //   live:    the band shows only the members still working, under their leads.
 //   folded:  the band shows the tree, each quiet lead folding its finished workers
 //            into one row.
+// The team pane groups every chief under a heading of its own: this session's first,
+// then the other sessions' (each session shares its team through the data folder, see
+// team-share.ts). Pressing a heading folds or unfolds that chief's roles.
+//
 // In every layout a quiet member (done, stopped, idle with nothing running) drops off
 // after a few minutes; the summary line still counts it. The desktop app and VS Code
 // get the tree as a side pane whatever the layout. The plugin option team_panel turns
@@ -48,6 +53,12 @@ const paneDismissed = atom({ plugin: 'agent-factory', key: 'paneDismissed' } as 
 // Whether a surface draws the team pane now. The tick keeps it, so the band redraws
 // when the pane is placed or closed; `$.ui.panes()` alone is no subscription.
 const panePlaced = atom({ plugin: 'agent-factory', key: 'panePlaced' } as const, false)
+const others = atom({ plugin: 'agent-factory', key: 'others' } as const, [], { shape: 'chiefs-1' })
+const collapsed = atom({ plugin: 'agent-factory', key: 'collapsed' } as const, [])
+
+// Where this session shares its team, resolved once per load. A reload starts it over.
+type Share = { dir: string; sessionId: string; lastText: string; lastWrite: number }
+let share: Share | null | undefined
 
 type Rank = keyof typeof COLORS
 
@@ -136,20 +147,55 @@ async function panelShowing($: EngineInterface, defaultOn: boolean) {
   return (await read($, chiefActive)) || (await read($, team)).length > 0
 }
 
-async function refreshPane($: EngineInterface) {
-  let placed = false
+// Whether the team pane is open (placed or waiting), after updating panePlaced.
+async function refreshPane($: EngineInterface): Promise<boolean> {
+  let panes: Awaited<ReturnType<EngineInterface['ui']['panes']>>
   try {
-    placed = (await $.ui.panes()).some(p => p.id === PANE && p.isPlaced)
+    panes = await $.ui.panes()
   } catch {
-    return
+    return false
   }
+  const placed = panes.some(p => p.id === PANE && p.isPlaced)
   if (placed !== (await read($, panePlaced))) {
     await update($, panePlaced, () => placed)
   }
+  return panes.some(p => p.id === PANE)
 }
 
-async function refresh($: EngineInterface) {
-  await refreshPane($)
+async function shareFor($: EngineInterface, dataDir: unknown): Promise<Share | null> {
+  if (share !== undefined) return share
+  try {
+    const info = await $.session.info()
+    const dir = teamsDir(dataDir, info.configRoot)
+    if (!dir) return (share = null)
+    const made = await $.process.run(['mkdir', '-p', dir])
+    share = made.exitCode === 0 ? { dir, sessionId: await $.session.id(), lastText: '', lastWrite: 0 } : null
+    // Files of sessions gone for over a day: nothing reads them any more.
+    if (share) void $.process.run(['find', dir, '-maxdepth', '1', '-name', '*.json', '-mtime', '+1', '-delete']).catch(() => undefined)
+  } catch {
+    share = null
+  }
+  return share
+}
+
+async function publish($: EngineInterface, s: Share, members: Member[], now: number, ended = false) {
+  const isChief = await read($, chiefActive)
+  if (!ended && !isChief && members.length === 0) return
+  const body = { sessionId: s.sessionId, project: await projectName($), branch: null, chiefActive: isChief, members, ended }
+  const text = JSON.stringify(body)
+  if (text === s.lastText && now - s.lastWrite < HEARTBEAT_MS) return
+  const chief: Chief = { ...body, updatedAt: now }
+  try {
+    await $.fs.write(s.dir + '/' + s.sessionId + '.json', JSON.stringify(chief))
+    s.lastText = text
+    s.lastWrite = now
+  } catch {
+    // The next tick tries again.
+  }
+}
+
+async function refresh($: EngineInterface, dataDir: unknown) {
+  const paneOpen = await refreshPane($)
   let agents: AgentInfo[] = []
   try {
     agents = await $.agent.list()
@@ -168,9 +214,18 @@ async function refresh($: EngineInterface) {
   const sorted = [...gone, ...current].sort((a, b) => a.startTime - b.startTime).slice(-KEEP)
   // Each tick also ages quiet members, so one drops off when its linger runs out
   // rather than at the next unrelated change.
-  const members = settle(sorted, await $.clock.now())
+  const now = await $.clock.now()
+  const members = settle(sorted, now)
   if (!sameTeam(before, members)) {
     await update($, team, () => members)
+  }
+  const s = await shareFor($, dataDir)
+  if (!s) return
+  await publish($, s, members, now)
+  // Other sessions' chiefs are read only while this session's team pane is open.
+  const next = paneOpen ? await readChiefs($, s.dir, s.sessionId, now) : []
+  if (!sameChiefs(await read($, others), next)) {
+    await update($, others, () => next)
   }
 }
 
@@ -184,7 +239,7 @@ async function projectName($: EngineInterface): Promise<string> {
 }
 
 async function openPane($: EngineInterface) {
-  return $.ui.open({ id: PANE, title: 'Team · chief · ' + (await projectName($)), columns: PANE_COLUMNS })
+  return $.ui.open({ id: PANE, title: 'Team', columns: PANE_COLUMNS })
 }
 
 // The summary line: always the whole team, so a member that dropped off the rows is
@@ -242,10 +297,11 @@ function rows($: EngineInterface, e: any, shown: Row[], members: Member[], now: 
 export const register: Register = (on, options) => {
   const defaultOn = options.team_panel !== false
   const defaultLayout = layoutOf(options.team_panel_layout) ?? 'sidebar'
+  const dataDir = options.data_dir
 
   on('session.start', async ($, e, next) => {
     $.clock.every(REFRESH_MS, () => {
-      void refresh($)
+      void refresh($, dataDir)
     })
     return next(e)
   })
@@ -259,8 +315,15 @@ export const register: Register = (on, options) => {
 
   on('agent.spawn', async ($, e, next) => {
     const result = await next(e)
-    void refresh($)
+    void refresh($, dataDir)
     return result
+  })
+
+  // Tell the other sessions' panes this chief is gone, rather than leave it to go stale.
+  on('session.end', async ($, e, next) => {
+    const s = await shareFor($, dataDir)
+    if (s) await publish($, s, [], await $.clock.now(), true)
+    return next(e)
   })
 
   // A pane the person closed stays closed until they ask for it again.
@@ -383,22 +446,59 @@ export const register: Register = (on, options) => {
   })
 
   on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
-    const { Box, Text } = $.ui.resolve(e)
-    const members = await read($, team)
+    const { Box, Text, Button } = $.ui.resolve(e)
     if (!(await isOn($, defaultOn))) {
       return <Text dimColor>Team panel is off. Turn it on with /agent-factory:panel on.</Text>
     }
-    if (members.length === 0) {
-      return <Text dimColor>No factory roles running in this session yet.</Text>
+    const members = await read($, team)
+    const isChief = await read($, chiefActive)
+    const self = share ? share.sessionId : 'self'
+    const name = await projectName($)
+    const groups: Chief[] = [
+      ...(isChief || members.length > 0
+        ? [{ sessionId: self, project: name, branch: null, chiefActive: isChief, members, updatedAt: 0 }]
+        : []),
+      ...(await read($, others)),
+    ]
+    if (groups.length === 0) {
+      return <Text dimColor>No factory roles running yet.</Text>
     }
+    const folded = await read($, collapsed)
+    const names = headings(groups)
     const now = await $.clock.now()
     // Inline, the pane sits above the prompt in the band's place: only the live roles.
-    const list = visible(members, e.props.placement === 'inline' ? 'live' : 'sidebar')
+    const layout: Layout = e.props.placement === 'inline' ? 'live' : 'sidebar'
     return (
       <Box flexDirection="column">
-        <Text color={COLORS.chief} bold>{'chief · ' + (await projectName($))}</Text>
-        {list.length > 0 ? rows($, e, list, members, now) : <Text dimColor>Nothing running.</Text>}
-        {list.length < members.length ? <Text dimColor>{plural(members.length - list.length, 'finished role') + ' hidden'}</Text> : null}
+        {groups.map(g => {
+          const isFolded = folded.includes(g.sessionId)
+          const s = summary(g.members)
+          const counts = [
+            s.working > 0 ? s.working + ' working' : '',
+            s.waiting > 0 ? s.waiting + ' waiting' : '',
+            s.failed > 0 ? s.failed + ' failed' : '',
+            s.idle > 0 ? s.idle + ' idle' : '',
+            s.done > 0 ? s.done + ' done' : '',
+          ].filter(Boolean)
+          const list = visible(g.members, layout)
+          const toggle = () =>
+            update($, collapsed, ids => (ids.includes(g.sessionId) ? ids.filter(id => id !== g.sessionId) : [...ids, g.sessionId]))
+          return (
+            <Box key={'g-' + g.sessionId} flexDirection="column">
+              <Button key={'fold-' + g.sessionId} onPress={toggle}>
+                <Text color={COLORS.chief} bold wrap="truncate-end">
+                  {(isFolded ? '▸ ' : '▾ ') + 'chief · ' + (names.get(g.sessionId) ?? g.project) + (g.sessionId === self ? ' (here)' : '')}
+                </Text>
+                {counts.length > 0 ? <Text dimColor>{'  ' + counts.join(' · ')}</Text> : null}
+              </Button>
+              {isFolded ? null : list.length > 0 ? (
+                rows($, e, list, g.members, now)
+              ) : (
+                <Text dimColor>{g.members.length > 0 ? '   nothing running' : '   no leads started yet'}</Text>
+              )}
+            </Box>
+          )
+        })}
       </Box>
     )
   })

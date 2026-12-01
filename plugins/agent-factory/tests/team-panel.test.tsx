@@ -1,6 +1,7 @@
-import { describe, expect, test } from 'claude-code/testing'
+import { describe, expect, mock, test } from 'claude-code/testing'
 
-import type { Member } from '../types'
+import type { Chief, Member } from '../types'
+import { STALE_MS, headings, liveChiefs, parseChief, teamsDir } from '../hooks/team-share'
 import { LINGER_MS, fit, settle, summary, visible } from '../hooks/team-view'
 
 const T0 = 1_000_000
@@ -119,7 +120,8 @@ const BAND = {
 function seed(on: any, values: Record<string, unknown>) {
   on('state.get', (_: unknown, e: { key: string }) => {
     if (!(e.key in values)) return { value: { value: undefined, version: 0 } }
-    const value = e.key === 'team' ? { shape: 'team-1', value: values[e.key] } : values[e.key]
+    const shapes: Record<string, string> = { team: 'team-1', others: 'chiefs-1' }
+    const value = e.key in shapes ? { shape: shapes[e.key], value: values[e.key] } : values[e.key]
     return { value: { value, version: 1 } }
   })
   on('clock.now', () => ({ value: T0 }))
@@ -224,4 +226,114 @@ test('the docked pane shows every role not yet hidden; inline, only the live one
   expect(await inline.find({ type: 'Text', text: /^worker-implementer$/ })).toBeDefined()
   expect(await inline.find({ type: 'Text', text: /^worker-tester$/ })).toBeUndefined()
   await inline.unmount()
+})
+
+function chief(sessionId: string, project: string, members: Member[], extra: Partial<Chief> = {}): Chief {
+  return { sessionId, project, branch: null, chiefActive: true, members, updatedAt: T0, ...extra }
+}
+
+describe('sharing teams between sessions', () => {
+  test('the teams folder follows the data_dir option, else ~/.agent-factory', async () => {
+    expect(teamsDir('/data/af/', '/Users/me/.claude')).toBe('/data/af/teams')
+    expect(teamsDir('', '/Users/me/.claude')).toBe('/Users/me/.agent-factory/teams')
+    expect(teamsDir(undefined, undefined)).toBe(null)
+  })
+
+  test('a half-written or foreign file is not a chief', async () => {
+    expect(parseChief('{"sessionId":"a"')).toBe(null)
+    expect(parseChief(JSON.stringify({ sessionId: 'a', project: 'p', updatedAt: 1, members: [{ id: 1 }] }))).toBe(null)
+    expect(parseChief(JSON.stringify(chief('a', 'p', [member('l1', 'lead-eng', 'running')])))?.members.length).toBe(1)
+  })
+
+  test('this session, ended, stale and empty chiefs get no heading', async () => {
+    const now = T0 + 1000
+    const all = [
+      chief('self', 'p', [member('l1', 'lead-eng', 'running')]),
+      chief('ended', 'p', [], { ended: true }),
+      chief('stale', 'p', [member('l1', 'lead-eng', 'running')], { updatedAt: now - STALE_MS }),
+      chief('empty', 'p', [], { chiefActive: false }),
+      chief('b', 'zeta', []),
+      chief('a', 'alpha', [member('l1', 'lead-eng', 'running')]),
+    ]
+    expect(liveChiefs(all, 'self', now).map(c => c.sessionId)).toEqual(['a', 'b'])
+  })
+
+  test('two chiefs in one project are told apart by session', async () => {
+    const names = headings([chief('6ea38e49', 'career-ops-client', []), chief('e2fc5038', 'career-ops-client', []), chief('x', 'atlaris', [])])
+    expect([...names.values()]).toEqual(['career-ops-client #6ea3', 'career-ops-client #e2fc', 'atlaris'])
+  })
+})
+
+describe('the team pane groups roles by chief', () => {
+  const otherTeam = settle([member('l9', 'lead-design', 'running'), member('w9', 'worker-writer', 'running', 'l9')], T0)
+
+  test('each chief gets a heading with its own roles under it', async ($, on) => {
+    seed(on, { chiefActive: true, team: WORKING(), others: [chief('e2fc5038', 'atlaris', otherTeam)] })
+    const ui = await $.ui.mount({ ...PANE, props: { ...PANE.props, placement: 'dock' }, surface: 'terminal' })
+    expect((await ui.find({ type: 'Text', text: /career-ops-client/ }))?.text).toBe('▾ chief · career-ops-client (here)')
+    expect((await ui.find({ type: 'Text', text: /atlaris/ }))?.text).toBe('▾ chief · atlaris')
+    expect(await ui.find({ type: 'Text', text: /^lead-design$/ })).toBeDefined()
+    expect(await ui.find({ type: 'Text', text: /^worker-implementer$/ })).toBeDefined()
+    await ui.unmount()
+  })
+
+  test('a folded heading hides its roles, and pressing it unfolds them', async ($, on) => {
+    seed(on, { chiefActive: true, team: WORKING(), others: [chief('e2fc5038', 'atlaris', otherTeam)], collapsed: ['e2fc5038'] })
+    const writes: { key: string; value: unknown }[] = []
+    on('state.set', (_: unknown, e: { key: string; value: unknown }) => (writes.push(e), { value: { isSet: true, version: 2 } }))
+    const ui = await $.ui.mount({ ...PANE, props: { ...PANE.props, placement: 'dock' }, surface: 'terminal' })
+    expect((await ui.find({ type: 'Text', text: /atlaris/ }))?.text).toBe('▸ chief · atlaris')
+    expect(await ui.find({ type: 'Text', text: /^lead-design$/ })).toBeUndefined()
+    expect(await ui.find({ type: 'Text', text: /^worker-implementer$/ })).toBeDefined()
+    await ui.press({ key: 'fold-e2fc5038' })
+    expect(writes.find(w => w.key === 'collapsed')?.value).toEqual([])
+    await ui.unmount()
+  })
+})
+
+test('a refresh shares this team and reads the other chiefs while the pane is open', async ($, on) => {
+  const store: Record<string, unknown> = { chiefActive: true }
+  on('state.get', (_: unknown, e: { key: string }) => {
+    const shapes: Record<string, string> = { team: 'team-1', others: 'chiefs-1' }
+    if (!(e.key in store)) return { value: { value: undefined, version: 0 } }
+    const value = e.key in shapes ? { shape: shapes[e.key], value: store[e.key] } : store[e.key]
+    return { value: { value, version: 1 } }
+  })
+  on('state.set', (_: unknown, e: { key: string; value: any }) => {
+    store[e.key] = e.value && typeof e.value === 'object' && 'shape' in e.value ? e.value.value : e.value
+    return { value: { isSet: true, version: 2 } }
+  })
+  // The engine's answers, typed loosely: a test answers only the fields the panel reads.
+  const loose = on as any
+  const clock = mock.clock(on, { now: T0 })
+  on('session.root', () => ({ value: '/work/career-ops-client' }))
+  on('session.id', () => ({ value: 'self-1234' }))
+  loose('session.info', () => ({ value: { configRoot: '/Users/me/.claude' } }))
+  const runs: (readonly string[])[] = []
+  loose('process.run', (_: unknown, e: { argv: readonly string[] }) => (runs.push(e.argv), { value: { exitCode: 0, stdout: '', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }))
+  loose('ui.panes', () => ({ value: [{ id: 'team', title: 'Team', isShown: true, isFocused: false, isPlaced: true }] }))
+  loose('agent.list', () => ({
+    value: [{ id: 'l1', type: 'agent-factory:lead-eng', status: 'running', label: 'Fix it', description: 'Fix it', startTime: T0, kind: 'local_agent', taskStatus: 'running', cwd: '/' }],
+  }))
+  const written: Record<string, string> = {}
+  loose('fs.write', (_: unknown, e: { path: string; text: string }) => ((written[e.path] = e.text), { value: undefined }))
+  const other = chief('e2fc5038', 'atlaris', [member('l9', 'lead-design', 'running')], { updatedAt: T0 + 1000 })
+  loose('fs.list', () => ({
+    value: [
+      { name: 'self-1234.json', kind: 'file', size: 1, mtimeMs: T0, isLink: false },
+      { name: 'e2fc5038.json', kind: 'file', size: 1, mtimeMs: T0 + 1000, isLink: false },
+      { name: 'old.json', kind: 'file', size: 1, mtimeMs: T0 - STALE_MS, isLink: false },
+    ],
+  }))
+  loose('fs.read', () => ({ value: JSON.stringify(other) }))
+  on('session.start', (_: unknown, e: { cwd: string }) => ({ cwd: e.cwd }))
+
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  await clock.advance(2000)
+
+  expect(runs[0]).toEqual(['mkdir', '-p', '/Users/me/.agent-factory/teams'])
+  const mine = JSON.parse(written['/Users/me/.agent-factory/teams/self-1234.json']!)
+  expect(mine.project).toBe('career-ops-client')
+  expect(mine.members.map((m: Member) => m.name)).toEqual(['lead-eng'])
+  expect((store.others as Chief[]).map(c => c.project)).toEqual(['atlaris'])
 })
