@@ -164,9 +164,9 @@ const WORKING = () =>
   )
 const WIDE = { columns: 160, rows: 50, isFullscreen: true }
 
-describe('the pane layout (the default)', () => {
+describe('the pane layout', () => {
   test('with the pane placed, the band is the summary line alone', async ($, on) => {
-    seed(on, { chiefActive: true, team: WORKING(), panePlaced: true })
+    seed(on, { chiefActive: true, panelLayout: 'pane', team: WORKING(), panePlaced: true })
     const opens: unknown[] = []
     on('ui.open', (_: unknown, e: unknown) => (opens.push(e), { value: { isPlaced: true } }))
     const ui = await $.ui.mount({ ...BAND, surface: 'terminal', viewport: WIDE })
@@ -177,7 +177,7 @@ describe('the pane layout (the default)', () => {
   })
 
   test('with no pane placed, the band shows the live roles and asks for the pane', async ($, on) => {
-    seed(on, { chiefActive: true, team: WORKING() })
+    seed(on, { chiefActive: true, panelLayout: 'pane', team: WORKING() })
     const opens: { id: string }[] = []
     on('ui.open', (_: unknown, e: { id: string }) => (opens.push(e), { value: { isPlaced: false, reason: 'narrow' } }))
     const ui = await $.ui.mount({ ...BAND, surface: 'terminal', viewport: WIDE })
@@ -188,7 +188,7 @@ describe('the pane layout (the default)', () => {
   })
 
   test('a pane the person closed is not opened again', async ($, on) => {
-    seed(on, { chiefActive: true, team: WORKING(), paneDismissed: true })
+    seed(on, { chiefActive: true, panelLayout: 'pane', team: WORKING(), paneDismissed: true })
     const opens: unknown[] = []
     on('ui.open', (_: unknown, e: unknown) => (opens.push(e), { value: { isPlaced: true } }))
     const ui = await $.ui.mount({ ...BAND, surface: 'terminal', viewport: WIDE })
@@ -198,7 +198,7 @@ describe('the pane layout (the default)', () => {
   })
 
   test('a main-screen terminal gets no pane, only the live band', async ($, on) => {
-    seed(on, { chiefActive: true, team: WORKING() })
+    seed(on, { chiefActive: true, panelLayout: 'pane', team: WORKING() })
     const opens: unknown[] = []
     on('ui.open', (_: unknown, e: unknown) => (opens.push(e), { value: { isPlaced: true } }))
     const ui = await $.ui.mount({ ...BAND, surface: 'terminal', viewport: { ...WIDE, isFullscreen: false } })
@@ -392,11 +392,22 @@ describe('the panel command', () => {
     expect((await run('folded')).text).toBe('Team panel layout: folded for this session.')
     expect(writes.panelOverride).toBe('on')
     expect(writes.panelLayout).toBe('folded')
-    expect((await run('on')).text).toMatch(/Use \/agent-factory:panel pane, live, folded or off\.$/)
+    expect((await run('on')).text).toMatch(/Use \/agent-factory:panel summary, pane, live, folded or off\.$/)
   })
 
   test('an old sidebar value means the pane', async () => {
     expect(layoutOf('sidebar')).toBe('pane')
     expect(layoutOf('on')).toBe(null)
   })
+})
+
+test('by default the band is the summary line alone, and no pane opens', async ($, on) => {
+  seed(on, { chiefActive: true, team: WORKING() })
+  const opens: unknown[] = []
+  on('ui.open', (_: unknown, e: unknown) => (opens.push(e), { value: { isPlaced: true } }))
+  const ui = await $.ui.mount({ ...BAND, surface: 'terminal', viewport: WIDE })
+  expect(await ui.find({ type: 'Text', text: /chief · career-ops-client/ })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /^lead-eng$/ })).toBeUndefined()
+  expect(opens.length).toBe(0)
+  await ui.unmount()
 })

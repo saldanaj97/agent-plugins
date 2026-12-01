@@ -10,7 +10,7 @@ import sys
 import datetime
 from pathlib import Path
 
-from . import brain_policy, events, lessons, paths, projects, queue_items, status
+from . import brain_policy, events, lessons, paths, projects, queue_items, status, team
 from .util import AFError
 
 PROG = "agent-factory"
@@ -501,6 +501,13 @@ def cmd_worktrees(a):
     return 0
 
 
+def cmd_team(a):
+    if a.once or not sys.stdout.isatty():
+        _out(team.once())
+        return 0
+    return team.watch()
+
+
 def cmd_export(a):
     d = paths.data_dir()
     if not d.is_dir():
@@ -706,6 +713,9 @@ def build_parser():
     x.add_argument("--dry-run", action="store_true")
     x.add_argument("--json", action="store_true")
 
+    x = sub.add_parser("team", help="every running chief and its roles, live (1-9 fold a chief, q quits)")
+    x.add_argument("--once", action="store_true", help="print the view once and exit")
+
     x = sub.add_parser("export", help="copy the data dir")
     x.add_argument("--out")
 
@@ -717,7 +727,8 @@ def build_parser():
 HANDLERS = {
     "paths": cmd_paths, "doctor": cmd_doctor, "project": cmd_project, "lesson": cmd_lesson,
     "context": cmd_context, "event": cmd_event, "events": cmd_events, "status": cmd_status, "brain": cmd_brain,
-    "queue": cmd_queue, "prs": cmd_prs, "vcs": cmd_vcs, "worktrees": cmd_worktrees, "export": cmd_export,
+    "queue": cmd_queue, "prs": cmd_prs, "vcs": cmd_vcs, "worktrees": cmd_worktrees, "team": cmd_team,
+    "export": cmd_export,
 }
 
 

@@ -9,8 +9,11 @@ import type { Layout, Row } from './team-view'
 // The live team panel: the chief (this session), the leads it started, each lead's
 // workers, and the brain, by rank color, with what each is doing.
 //
-// Three layouts, chosen with the plugin option team_panel_layout or, for one session,
-// /agent-factory:panel pane|live|folded (each also turns the panel on):
+// Four layouts, chosen with the plugin option team_panel_layout or, for one session,
+// /agent-factory:panel summary|pane|live|folded (each also turns the panel on):
+//   summary: the band above the prompt is the summary line alone, and no pane opens:
+//            for watching every chief in one place outside Claude Code, with
+//            `agent-factory team` in a Rex pane or float (lib/agent_factory/team.py).
 //   pane:    the tree is in Claude Code's team pane, docked beside the transcript in a
 //            fullscreen terminal, and the band above the prompt is one summary line.
 //            Unasked, the pane opens only in a fullscreen terminal; where it isn't
@@ -40,7 +43,7 @@ const PREFIX = 'agent-factory:'
 const REFRESH_MS = 2000
 const KEEP = 40
 const LIVE = new Set(['pending', 'running', 'waiting', 'idle'])
-const ARGS = 'pane, live, folded or off'
+const ARGS = 'summary, pane, live, folded or off'
 
 const COLORS = { chief: '#e5534b', lead: '#4c8fe8', worker: '#3fb27f', brain: '#a979e6' } as const
 const GREY = '#8a92a3'
@@ -315,7 +318,7 @@ function rows($: EngineInterface, e: any, shown: Row[], members: Member[], now: 
 
 export const register: Register = (on, options) => {
   const defaultOn = options.team_panel !== false
-  const defaultLayout = layoutOf(options.team_panel_layout) ?? 'pane'
+  const defaultLayout = layoutOf(options.team_panel_layout) ?? 'summary'
   const dataDir = options.data_dir
 
   on('session.start', async ($, e, next) => {
@@ -361,7 +364,7 @@ export const register: Register = (on, options) => {
     const arg = e.args.trim().toLowerCase()
     if (arg === 'off') {
       await update($, override, () => 'off')
-      return { text: 'Team panel off for this session. /agent-factory:panel pane, live or folded turns it back on.' }
+      return { text: 'Team panel off for this session. /agent-factory:panel summary, pane, live or folded turns it back on.' }
     }
     const layout = layoutOf(arg)
     if (layout) {
@@ -418,6 +421,9 @@ export const register: Register = (on, options) => {
       return summaryLine
     }
     let layout = await layoutFor($, defaultLayout)
+    if (layout === 'summary') {
+      return summaryLine
+    }
     // A placed pane holds the rows (docked, the tree; inline, the live roles), so the
     // band keeps to its summary line whatever the layout.
     if (await read($, panePlaced)) {

@@ -3,9 +3,9 @@ import type { Member } from '../types'
 // What the team panel draws, apart from how: which members show in each layout, and
 // when a quiet member drops off. Pure, so it can be tested without the engine.
 
-export type Layout = 'pane' | 'live' | 'folded'
+export type Layout = 'summary' | 'pane' | 'live' | 'folded'
 
-export const LAYOUTS: readonly Layout[] = ['pane', 'live', 'folded']
+export const LAYOUTS: readonly Layout[] = ['summary', 'pane', 'live', 'folded']
 
 // A finished, stopped or idle member stays on screen this long after it went quiet.
 export const LINGER_MS = 3 * 60_000
@@ -72,11 +72,13 @@ export type Row = { m: Member; folded: number }
 
 // The rows a layout draws, before tree order. `folded` is how many workers a folded
 // row stands for.
+//   summary: none; the summary line alone.
 //   live:    only members still working (or failed and not yet hidden), with the leads
 //            above them for context.
 //   folded:  every member not yet hidden; a quiet lead's quiet workers fold into its row.
 //   pane:    every member not yet hidden, one row each (the pane has the room).
 export function visible(members: Member[], layout: Layout): Row[] {
+  if (layout === 'summary') return []
   const shown = members.filter(m => !m.hidden)
   if (layout === 'live') {
     const keep = new Set(shown.filter(m => isActive(m) || m.status === 'failed').map(m => m.id))

@@ -93,6 +93,12 @@ def main():
         export_env(data_dir)
     except Exception:
         pass
+    # One path to start the team view from a Rex pane or float: <data dir>/bin/agent-factory.
+    try:
+        from agent_factory import team
+        team.link_bin(str(PLUGIN_ROOT))
+    except Exception:
+        pass
 
     key = registered_project(api, data.get("cwd") or os.getcwd())
     if not key:
