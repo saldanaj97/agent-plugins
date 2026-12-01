@@ -1,0 +1,29 @@
+{
+  "name": "repo-knowledge-builder",
+  "version": "0.2.0",
+  "description": "A PR quiz gate: before an agent-written PR merges, quiz the user on its diff so they understand the code. Per-repo config, multiple choice or free text, skip rules, user-only bypass, local or Notion records, and stats.",
+  "author": {"name": "saldanaj97"},
+  "license": "MIT",
+  "keywords": ["quiz", "code-review", "pull-requests", "learning", "gate", "hooks"],
+  "userConfig": {
+    "default_enabled": {
+      "type": "boolean",
+      "title": "Gate repos without a config file",
+      "description": "Turn the quiz gate on, with default settings, in every repo that has no .claude/repo-knowledge-builder.json. Off by default: only repos with a config file are gated.",
+      "default": false,
+      "required": false
+    },
+    "records_dir": {
+      "type": "directory",
+      "title": "Records folder",
+      "description": "Where quiz records (one Markdown + JSON file per PR) are kept. Leave empty for ~/.local/share/repo-knowledge-builder/records.",
+      "required": false
+    },
+    "notion_data_source": {
+      "type": "string",
+      "title": "Notion data source (optional)",
+      "description": "Optional override. Normally Notion filing is set in ~/.config/repo-knowledge-builder/notion.json (rkb notion enable). When set, the agent files each quiz round in this data source (one row per PR) through your Notion MCP server.",
+      "required": false
+    }
+  }
+}
