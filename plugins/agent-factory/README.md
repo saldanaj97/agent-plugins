@@ -54,21 +54,58 @@ Each agent costs time, tokens and a notice in the chief's session, so lead-eng s
 ## Telling the chief, leads and workers apart
 
 - **The chief's session** is titled `chief · <project>` when you run `/agent-factory:chief`. The title shows in the terminal tab, in agent view and in the desktop app's sidebar. A title you set yourself with `/rename` is kept. Plugins can't set a session's color, so run `/color red` in it yourself if you want it to stand out in agent view.
-- **The team panel** shows who is working under the chief, live: each lead, the workers it started, and the brain, in rank colors, with what each is doing and whether it is working, waiting on one of its workers, or done. The desktop app and VS Code open it as a side pane. In the terminal, the plugin's `team_panel_layout` option (`/config`) picks one of four layouts:
-  - **pane** (default): the tree is in Claude Code's team pane, docked beside the transcript in a fullscreen terminal, and the band above the prompt is one summary line. Claude Code opens the pane on its own only in a fullscreen terminal at least 144 columns wide; below that, or once you close the pane, the band shows the live layout. `/agent-factory:panel pane` opens it at any width: docked from 110 columns, otherwise above the prompt with only the roles still working.
-  - **summary**: the band above the prompt is one summary line, and no pane opens. Use it with the team view (below), so every chief shows in one place instead of a pane per session.
-  - **live**: the band above the prompt shows only the roles still working, under their leads.
-  - **folded**: the band shows the tree, with each finished lead's workers folded into its row ("done · 2 workers").
-  - The team pane shows every chief you have running, not just this session's: one heading per chief (`▾ chief · career-ops-client (here)`), with its roles under it. To fold or unfold a chief's roles, focus the pane with `ctrl+x tab` and press the heading's number (`1` to `9`), or click the heading. Folds last for the session. Two chiefs in one project are told apart by a short session id (plugins can't read a session's title). Each session with a chief or a team writes its role names, statuses and labels to `<data folder>/teams/<session>.json`; a chief whose session closed drops off within 30 seconds, and files older than a day are deleted. Every chief's session needs this version of the plugin to appear.
-  - In every layout a role that is done, stopped, or idle with nothing running drops off after 3 minutes (a failed one after 15). The summary line still counts it, and it comes back if it starts working again. Collapse the band to its summary line with its `[-]`.
-  - **The team view** shows every chief you have running, in one terminal, however many sessions you have open: `~/.agent-factory/bin/agent-factory team` (each session links the CLI there, in your data folder, when it starts; with the `data_dir` option set, it's `<data_dir>/bin/agent-factory`). Run it in a terminal of its own: a split beside your sessions (`tmux split-window -h`, a split in iTerm or VS Code's terminal) or a separate window. One heading per chief, its roles under it; press `1` to `9` to fold or unfold a chief, `a` to fold all, `q` to close. Folds are kept between runs. On Windows, where Python has no curses, it reprints every second and doesn't fold. `agent-factory team --once` prints it once. With the `summary` layout, `/agent-factory:panel` with no argument prints the command.
-  - Turn the panel off for every session with the plugin's `team_panel` option (`/config`).
-  - `/agent-factory:panel pane`, `summary`, `live` or `folded` switches the current session to that layout (and turns the panel on); `/agent-factory:panel off` turns it off. With no argument it says whether it is on and which layout it uses.
-  - It needs Claude Code 2.1.287 or later, and doesn't draw under `claude -p`, `--bare`, `--safe-mode` or `disableAllHooks`.
-  - Only one agent list shows at a time: while the team panel is on, the rows of Claude Code's own agent list (under the prompt, the desktop app's Background tasks, VS Code's running subagents) are hidden. They come back when you turn the panel off. A hidden agent still appears in Claude Code's full agent list.
+- **The team panel** shows who is working under the chief, live, in those rank colors. See [The team panel](#the-team-panel).
 - **Leads, workers and the brain are subagents, never teammates.** The factory starts them without a `name`, because with agent teams on (`CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS=1`) a named agent starts as a teammate, and a teammate gets no learned preferences, its report isn't recorded and the guard doesn't cover it. A hook refuses an Agent call that names a factory agent. The chief reaches a lead again with SendMessage to the agent ID its Agent call returned.
 
 Each worker ends with a receipt: what it completed, what it changed, how it verified it, and what remains. Domain skills from Anthropic's knowledge-work plugins (engineering, design, marketing, product management) are used when installed.
+
+## The team panel
+
+The team panel shows each lead the chief started, the workers under it, and the brain: what each is doing, and whether it is working, waiting on one of its workers, or done. It needs Claude Code 2.1.287 or later, and doesn't draw under `claude -p`, `--bare`, `--safe-mode` or `disableAllHooks`.
+
+### Layouts
+
+The desktop app and VS Code show the panel as a side pane. In the terminal, the `team_panel_layout` option (`/config`) picks one of four layouts. `/agent-factory:panel pane`, `summary`, `live` or `folded` switches the current session (and turns the panel on); `/agent-factory:panel off` turns it off. With no argument it says which layout is in use.
+
+| Layout | Above the prompt | Pane |
+| --- | --- | --- |
+| `pane` (default) | One summary line | The tree, in Claude Code's team pane |
+| `summary` | One summary line | None: use it with [the team view](#one-view-for-every-session) |
+| `live` | The roles still working, under their leads | None |
+| `folded` | The tree, with each finished lead's workers folded into its row ("done · 2 workers") | None |
+
+- **Where the pane goes.** Claude Code opens the team pane on its own only in a fullscreen terminal at least 144 columns wide; below that, or once you close it, the band shows the live layout. `/agent-factory:panel pane` opens it at any width: docked beside the transcript from 110 columns, otherwise above the prompt with only the roles still working.
+- **Every chief, not just this session's.** The pane shows one heading per running chief (`▾ chief · career-ops-client (here)`), with its roles under it. Focus the pane with `ctrl+x tab` and press a heading's number (`1` to `9`), or click it, to fold or unfold that chief. Folds last for the session. Two chiefs in one project are told apart by a short session id, because plugins can't read a session's title.
+- **Finished roles drop off.** A role that is done, stopped, or idle with nothing running leaves the panel after 3 minutes (a failed one after 15). The summary line still counts it, and it comes back if it starts working again.
+- **One agent list at a time.** While the panel is on, Claude Code's own agent list (under the prompt, the desktop app's Background tasks, VS Code's running subagents) hides its rows; they come back when you turn the panel off. Every agent still appears in Claude Code's full agent list.
+- Turn the panel off for every session with the `team_panel` option (`/config`).
+
+### One view for every session
+
+With several chief sessions open, each one's team pane shows the same list. To see it once instead, run the **team view** in a terminal of its own and give each session the `summary` layout. The team view is a plain terminal program that comes with the plugin, so it needs no terminal multiplexer: any terminal window or split works.
+
+1. Start a Claude Code session with the plugin once. Each session links the factory's CLI at `~/.agent-factory/bin/agent-factory` when it starts (with the `data_dir` option set, at `<data_dir>/bin/agent-factory`).
+2. Set `team_panel_layout` to `summary` in `/config`.
+3. In a separate terminal window or split, run:
+
+   ```sh
+   ~/.agent-factory/bin/agent-factory team
+   ```
+
+   Press `1` to `9` to fold or unfold a chief, `a` to fold or unfold all, and `q` to close. Folds are kept between runs. `agent-factory team --once` prints the view once and exits.
+
+Where to run it:
+
+| Terminal | How |
+| --- | --- |
+| Any terminal | A new window or tab with the command above |
+| tmux | `tmux split-window -h -l 45 ~/.agent-factory/bin/agent-factory team`, or bind it: `bind-key T split-window -h -l 45 '~/.agent-factory/bin/agent-factory team'` in `~/.tmux.conf` |
+| iTerm2, VS Code, Warp, Ghostty | Split the terminal and run the command in the new split |
+| Windows | Any terminal. Python on Windows has no curses, so the view reprints every second and doesn't fold. Windows can refuse to make the link in step 1; then run `python <plugin folder>\\bin\\agent-factory team` (`echo $AGENT_FACTORY_BIN` in a session prints that folder) |
+
+To make it shorter to type, add an alias to your shell profile: `alias af-team="$HOME/.agent-factory/bin/agent-factory team"`. With the `summary` layout, `/agent-factory:panel` with no argument also prints the command.
+
+How it works: each session with a chief or a team writes its role names, statuses and labels to `<data folder>/teams/<session>.json`, every few seconds while it runs. The team view and the team pane read those files. A chief whose session closed drops off within 30 seconds, and files older than a day are deleted. Every chief's session needs this version of the plugin to appear.
 
 ## How it learns
 
@@ -166,7 +203,9 @@ The `data_dir` option reaches only the plugin's hooks, so each session start rec
 
 The folder belongs to the factory, not to Claude Code, so uninstalling or reinstalling the plugin never deletes what it learned, and a `--plugin-dir` load and a marketplace install share it. To remove everything, delete the folder yourself.
 
-Everything is plain files: Markdown lessons and JSON Lines signals. `agent-factory export --out <dir>` copies the whole folder.
+The folder also holds `teams/` (each running session's team, for [the team panel](#the-team-panel); a file is deleted a day after its session stops writing it), `bin/agent-factory` (a link to the plugin's CLI, made at each session start) and `state/team_view.json` (the chiefs you folded in the team view).
+
+Everything is plain files: Markdown lessons, JSON Lines signals and JSON team files. `agent-factory export --out <dir>` copies the whole folder.
 
 Version 0.3.0 kept each project's data in a `.agent-factory/` folder inside its repository, where `git clean -x` or a fresh clone could delete it. From 0.3.1, the first session start moves that data back to the data folder and removes the repository's folder. A file that already exists in the data folder is never overwritten; the repository's copy then stays where it is. The `/.agent-factory/` line 0.3.0 added to `.git/info/exclude` is harmless and stays.
 
@@ -181,13 +220,15 @@ In a registered project, and only there, the hooks save these signals to the dat
 - tool calls auto mode denied;
 - in a project you opted in to version control learning, what its level allows, when `vcs sync` runs (see [Learning from version control](#learning-from-version-control-opt-in)).
 
+Separately from signals, and in every session with a factory role running, whether or not its project is registered, the team panel writes the roles' names, statuses and one-line progress labels to `<data folder>/teams/<session>.json`, so other sessions and the team view can show them. Those files stay on your machine and are deleted a day after their session stops writing them.
+
 Each signal is capped at 4,000 characters. Harness messages such as background task notices are skipped. Nothing leaves your machine. Sessions in folders you haven't registered record nothing.
 
 To stop recording in a project, run `agent-factory project remove` in it. Its lessons, queue and signals stay, and `project init` brings them back; `project remove --purge` deletes them too. Only your own session can remove a project; the guard blocks factory roles.
 
 ## The `agent-factory` command
 
-The plugin puts `agent-factory` on the Bash tool's PATH, so roles and your session can run it. To run it in your own terminal, add the plugin's `bin` folder to your PATH, or call it by its full path; inside a session, `echo $AGENT_FACTORY_BIN` prints that folder. Run it inside a project's repository; `--help` on any command shows its options.
+The plugin puts `agent-factory` on the Bash tool's PATH, so roles and your session can run it. To run it in your own terminal, use `~/.agent-factory/bin/agent-factory` (each session start links it there, in the data folder), add the plugin's `bin` folder to your PATH, or call it by its full path; inside a session, `echo $AGENT_FACTORY_BIN` prints that folder. Run it inside a project's repository; `--help` on any command shows its options.
 
 | Command | Does |
 | --- | --- |
@@ -204,6 +245,7 @@ The plugin puts `agent-factory` on the Bash tool's PATH, so roles and your sessi
 | `vcs sync\|handback\|show` | Learning from version control: read what is new, record a handback, show the project's setting |
 | `events pending` | Signals the brain hasn't read yet |
 | `worktrees clean` | Removes finished implementer worktrees |
+| `team [--once]` | Every running chief and its roles, live, in one terminal (see [One view for every session](#one-view-for-every-session)); `--once` prints it once |
 | `export --out <dir>` | Copies the data folder |
 | `import-legacy <dir>` | Imports lessons and projects from an older, file-based factory; `--dry-run` shows what it would do |
 
@@ -213,6 +255,7 @@ The plugin puts `agent-factory` on the Bash tool's PATH, so roles and your sessi
 - git
 - python3, 3.9 or later (standard library only)
 - gh, optional: needed to open pull requests and to track their outcome
+- A terminal multiplexer is not needed. The team view runs in any terminal window or split; tmux, iTerm2 or VS Code splits only make it easier to keep beside your sessions
 
 ## Limits
 
