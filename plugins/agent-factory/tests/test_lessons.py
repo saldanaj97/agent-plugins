@@ -79,6 +79,14 @@ class AddDefaultsTest(LessonsTestCase):
         self.assertEqual(l["roles"], ["lead-eng", "worker-implementer"])
         self.assertEqual(self.get(self.add(roles=("lead-eng", "all")))["roles"], ["all"])
 
+    def test_every_agent_file_is_a_known_role(self):
+        # A new agent missing from ROLES can't be given lessons: `lesson add` refuses its name.
+        from pathlib import Path
+        agents = Path(__file__).resolve().parent.parent / "agents"
+        names = sorted(p.stem for p in agents.glob("*.md"))
+        self.assertIn("lead-research", names)
+        self.assertEqual(self.L.unknown_roles(names), [])
+
     def test_rule_collapsed_to_one_line_and_why_kept(self):
         l = self.get(self.add("a\n  b   c", why="because"))
         self.assertEqual(l["rule"], "a b c")

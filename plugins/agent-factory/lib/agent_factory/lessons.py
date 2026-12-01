@@ -11,7 +11,7 @@ from .projects import registered
 from .util import AFError, atomic_write, locked, now_iso, parse_iso, read_doc, read_json, write_doc, write_json
 
 ROLES = (
-    "chief", "lead-eng", "lead-product", "lead-design", "lead-marketing", "lead-ops",
+    "chief", "lead-eng", "lead-product", "lead-design", "lead-marketing", "lead-ops", "lead-research",
     "worker-implementer", "worker-tester", "worker-reviewer", "worker-verifier", "worker-writer", "worker-brand",
     "brain",
 )

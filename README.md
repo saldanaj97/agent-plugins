@@ -4,7 +4,7 @@ Claude Code plugins for working with coding agents.
 
 | Plugin | What it does |
 |---|---|
-| [agent-factory](plugins/agent-factory) | A software factory: a chief, five leads and their workers take work to an open pull request or a finished draft, and learn your preferences as they go. |
+| [agent-factory](plugins/agent-factory) | A software factory: a chief, six leads and their workers take work to an open pull request or a finished draft, and learn your preferences as they go. |
 | [repo-knowledge-builder](plugins/repo-knowledge-builder) | A PR quiz gate: before an agent-written PR merges, you pass a short quiz on its diff, so you understand the code your agents write. |
 
 ## Install

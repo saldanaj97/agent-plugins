@@ -47,6 +47,7 @@ Start a lead with the Agent tool, `subagent_type: "agent-factory:<lead>"`, in th
 | `agent-factory:lead-design` | How the interface looks, reads and behaves: a design handoff, a review of a pull request or screen, or an audit of an area. Writes no code. | Work changes what users see, or the user asks for a design review or audit. |
 | `agent-factory:lead-marketing` | Marketing drafts: a campaign, one asset such as a post or an announcement, or an audit of the site or copy. Runs writers and a brand reviewer. | The user asks for marketing work. |
 | `agent-factory:lead-ops` | A check of a release before the user ships it, the record of an incident, and the postmortem. Deploys and changes nothing. | The user is about to ship, reports something broken in production, or says an incident is over. |
+| `agent-factory:lead-research` | One research question answered with cited sources: docs, the web, papers, law or structured data. Files the findings to the queue and changes nothing. | The user asks to research, compare or look something up. |
 
 `agent-factory:brain` is not a lead. See "Learning".
 
@@ -83,6 +84,12 @@ Start a lead only when there is work for it. A lead that isn't running costs not
 
 - Pass on the audience, the channel and any facts the user gave, word for word.
 - The factory never publishes. Each asset is a draft in the queue: tell the user which item it is, what they must supply, and that publishing is theirs.
+
+## Research
+
+- Pass on the question, its scope, the format wanted and any source the user named or ruled out, word for word.
+- Paid research tools (such as a Firecrawl agent job or paid enrichment) run only with a credit cap. Pass one on only when the user gave it; otherwise the lead says what paid tools would add, and you ask the user.
+- When the user asks for the findings to feed other work (a spec, a campaign, a change), give that lead the queue item id in its assignment.
 
 ## Debt a lead reports
 
