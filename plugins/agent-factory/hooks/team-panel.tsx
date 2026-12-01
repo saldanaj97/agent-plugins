@@ -13,7 +13,7 @@ import type { Layout, Row } from './team-view'
 // /agent-factory:panel summary|pane|live|folded (each also turns the panel on):
 //   summary: the band above the prompt is the summary line alone, and no pane opens:
 //            for watching every chief in one place outside Claude Code, with
-//            `agent-factory team` in a Rex pane or float (lib/agent_factory/team.py).
+//            `agent-factory team` in a terminal of its own (lib/agent_factory/team.py).
 //   pane:    the tree is in Claude Code's team pane, docked beside the transcript in a
 //            fullscreen terminal, and the band above the prompt is one summary line.
 //            Unasked, the pane opens only in a fullscreen terminal; where it isn't
@@ -43,7 +43,7 @@ const PREFIX = 'agent-factory:'
 const REFRESH_MS = 2000
 const KEEP = 40
 const LIVE = new Set(['pending', 'running', 'waiting', 'idle'])
-const ARGS = 'summary, pane, live, folded or off'
+const ARGS = 'pane, summary, live, folded or off'
 
 const COLORS = { chief: '#e5534b', lead: '#4c8fe8', worker: '#3fb27f', brain: '#a979e6' } as const
 const GREY = '#8a92a3'
@@ -318,7 +318,7 @@ function rows($: EngineInterface, e: any, shown: Row[], members: Member[], now: 
 
 export const register: Register = (on, options) => {
   const defaultOn = options.team_panel !== false
-  const defaultLayout = layoutOf(options.team_panel_layout) ?? 'summary'
+  const defaultLayout = layoutOf(options.team_panel_layout) ?? 'pane'
   const dataDir = options.data_dir
 
   on('session.start', async ($, e, next) => {
@@ -364,7 +364,7 @@ export const register: Register = (on, options) => {
     const arg = e.args.trim().toLowerCase()
     if (arg === 'off') {
       await update($, override, () => 'off')
-      return { text: 'Team panel off for this session. /agent-factory:panel summary, pane, live or folded turns it back on.' }
+      return { text: 'Team panel off for this session. /agent-factory:panel pane, summary, live or folded turns it back on.' }
     }
     const layout = layoutOf(arg)
     if (layout) {
@@ -397,7 +397,13 @@ export const register: Register = (on, options) => {
     }
     const state = (await isOn($, defaultOn)) ? 'on' : 'off'
     const current = await layoutFor($, defaultLayout)
-    return { text: 'Team panel is ' + state + ', layout ' + current + '. Use /agent-factory:panel ' + ARGS + '.' }
+    let watchHint = ''
+    if (current === 'summary') {
+      const dir = teamsDir(dataDir, await $.env.get('HOME'))
+      const cli = dir ? dir.replace(/\/teams$/, '/bin/agent-factory') : 'agent-factory'
+      watchHint = ' To watch every chief in one place, run ' + cli + ' team in a terminal split or window of its own.'
+    }
+    return { text: 'Team panel is ' + state + ', layout ' + current + '.' + watchHint + ' Use /agent-factory:panel ' + ARGS + '.' }
   })
 
   on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {

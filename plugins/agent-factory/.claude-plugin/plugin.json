@@ -31,14 +31,14 @@
     "team_panel_layout": {
       "type": "string",
       "title": "Team panel layout",
-      "description": "How the terminal shows the team panel. summary: one summary line above the prompt and no pane, for watching every chief in one place with agent-factory team in a Rex pane or float (default). pane: the tree in the team pane, docked beside the transcript in a fullscreen terminal, with one summary line above the prompt; where the pane can't open, the live layout. live: above the prompt, only the roles still working. folded: the tree above the prompt, each finished lead's workers folded into its row. In every layout a finished or idle role drops off after 3 minutes. /agent-factory:panel summary|pane|live|folded changes it for one session, and /agent-factory:panel off turns the panel off.",
+      "description": "How the terminal shows the team panel. pane: the tree in the team pane, docked beside the transcript in a fullscreen terminal, with one summary line above the prompt; where the pane can't open, the live layout (default). summary: one summary line above the prompt and no pane, for watching every chief in one place with the team view (agent-factory team, in a terminal split or window of its own). live: above the prompt, only the roles still working. folded: the tree above the prompt, each finished lead's workers folded into its row. In every layout a finished or idle role drops off after 3 minutes. /agent-factory:panel pane|summary|live|folded changes it for one session, and /agent-factory:panel off turns the panel off.",
       "options": [
-        "summary",
         "pane",
+        "summary",
         "live",
         "folded"
       ],
-      "default": "summary",
+      "default": "pane",
       "required": false
     },
     "brain_runs": {

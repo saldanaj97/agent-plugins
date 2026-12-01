@@ -392,7 +392,7 @@ describe('the panel command', () => {
     expect((await run('folded')).text).toBe('Team panel layout: folded for this session.')
     expect(writes.panelOverride).toBe('on')
     expect(writes.panelLayout).toBe('folded')
-    expect((await run('on')).text).toMatch(/Use \/agent-factory:panel summary, pane, live, folded or off\.$/)
+    expect((await run('on')).text).toMatch(/Use \/agent-factory:panel pane, summary, live, folded or off\.$/)
   })
 
   test('an old sidebar value means the pane', async () => {
@@ -401,8 +401,8 @@ describe('the panel command', () => {
   })
 })
 
-test('by default the band is the summary line alone, and no pane opens', async ($, on) => {
-  seed(on, { chiefActive: true, team: WORKING() })
+test('the summary layout keeps the band to the summary line, and opens no pane', async ($, on) => {
+  seed(on, { chiefActive: true, panelLayout: 'summary', team: WORKING() })
   const opens: unknown[] = []
   on('ui.open', (_: unknown, e: unknown) => (opens.push(e), { value: { isPlaced: true } }))
   const ui = await $.ui.mount({ ...BAND, surface: 'terminal', viewport: WIDE })
@@ -410,4 +410,17 @@ test('by default the band is the summary line alone, and no pane opens', async (
   expect(await ui.find({ type: 'Text', text: /^lead-eng$/ })).toBeUndefined()
   expect(opens.length).toBe(0)
   await ui.unmount()
+})
+
+test('with the summary layout, the panel command says how to start the team view', async ($, on) => {
+  seed(on, { chiefActive: true, panelLayout: 'summary' })
+  mock.env(on, { HOME: '/Users/me' })
+  const reply = await ($ as any).command.run({ command: 'agent-factory:panel', args: '', presentation: { isFullscreen: true, columns: 160 } })
+  expect(reply.text).toContain('run /Users/me/.agent-factory/bin/agent-factory team in a terminal split or window of its own')
+})
+
+test('by default the pane layout is used', async ($, on) => {
+  seed(on, { chiefActive: true })
+  const reply = await ($ as any).command.run({ command: 'agent-factory:panel', args: '', presentation: { isFullscreen: true, columns: 160 } })
+  expect(reply.text).toMatch(/^Team panel is on, layout pane\. Use /)
 })
