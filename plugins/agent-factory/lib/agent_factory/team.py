@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import json
 import os
+import sys
 import time
 from pathlib import Path
 
@@ -75,8 +76,12 @@ def parse_chief(text: str):
     }
 
 
-def load(folder: Path, now: float) -> list:
-    """The live chiefs in folder: fresh, not ended, with a chief or a team, by project."""
+def load(folder: Path, now: float, last_good: dict = None) -> list:
+    """The live chiefs in folder: fresh, not ended, with a chief or a team, by project.
+
+    Sessions rewrite their files in place, so a read can land mid-write. With last_good
+    (path -> chief), a fresh file that doesn't parse stands at its last good copy rather
+    than dropping out for a tick and renumbering the headings."""
     chiefs = []
     try:
         entries = list(os.scandir(folder))
@@ -92,6 +97,10 @@ def load(folder: Path, now: float) -> list:
                 c = parse_chief(f.read())
         except OSError:
             continue
+        if last_good is not None:
+            c = c or last_good.get(e.path)
+            if c is not None:
+                last_good[e.path] = c
         if c is None or c["ended"] or now * 1000 - c["updatedAt"] >= STALE_S * 1000:
             continue
         if c["chiefActive"] or c["members"]:
@@ -251,8 +260,31 @@ def toggle(chiefs: list, folded: set, key: str) -> set:
 
 # ------------------------------------------------------------------ the terminal
 
+def watch_plain(clear: bool = True, rounds: int = 0) -> int:
+    """The watch loop for a terminal without curses (Windows Python has none): clear the
+    screen and print the view every REFRESH_S, until Ctrl+C. rounds > 0 stops after that
+    many, for tests. Folding needs curses; here the folds kept in the state file apply."""
+    last_good = {}
+    n = 0
+    try:
+        while True:
+            now = time.time()
+            text = plain(render(load(teams_dir(), now, last_good), load_folded(), now * 1000))
+            sys.stdout.write(("\033[2J\033[H" if clear else "") + text + "\n\nCtrl+C to close\n")
+            sys.stdout.flush()
+            n += 1
+            if rounds and n >= rounds:
+                return 0
+            time.sleep(REFRESH_S)
+    except KeyboardInterrupt:
+        return 0
+
+
 def watch() -> int:
-    import curses
+    try:
+        import curses
+    except ImportError:
+        return watch_plain()
 
     def run(scr):
         curses.curs_set(0)
@@ -269,9 +301,10 @@ def watch() -> int:
             styles[name] = attr
         scr.timeout(int(REFRESH_S * 1000))
         folded = load_folded()
+        last_good = {}
         while True:
             now = time.time()
-            chiefs = load(teams_dir(), now)
+            chiefs = load(teams_dir(), now, last_good)
             lines = render(chiefs, folded, now * 1000)
             lines.append([])
             lines.append([("1-9 fold a chief · a fold all · q close", "dim")])

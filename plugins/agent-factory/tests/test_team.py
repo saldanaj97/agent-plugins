@@ -84,3 +84,34 @@ class TeamViewTest(FactoryTestCase):
         self.assertEqual(os.path.realpath(link), os.path.realpath(BIN))
         team.link_bin(str(BIN.parents[1]))  # again: replaced, not an error
         self.assertTrue(link.is_symlink())
+
+    def test_a_file_caught_mid_write_keeps_its_last_good_copy(self):
+        path = self.write("aaaa1111", "trading", [member("l1", "lead-eng", "running")])
+        last_good = {}
+        self.assertEqual(len(team.load(self.data / "teams", time.time(), last_good)), 1)
+        path.write_text('{"sessionId": "aaaa', encoding="utf-8")
+        chiefs = team.load(self.data / "teams", time.time(), last_good)
+        self.assertEqual([c["project"] for c in chiefs], ["trading"])
+        # Without the cache it drops out, as before.
+        self.assertEqual(team.load(self.data / "teams", time.time()), [])
+
+    def test_watch_without_curses_prints_the_view(self):
+        import builtins
+        import io
+        from unittest import mock
+
+        self.write("aaaa1111", "trading", [member("l1", "lead-eng", "running")])
+        real_import = builtins.__import__
+
+        def no_curses(name, *args, **kwargs):
+            if name == "curses":
+                raise ImportError("no curses here")
+            return real_import(name, *args, **kwargs)
+
+        out = io.StringIO()
+        real_plain = team.watch_plain
+        with mock.patch("builtins.__import__", no_curses), mock.patch("sys.stdout", out), \
+                mock.patch.object(team, "watch_plain", lambda: real_plain(clear=False, rounds=1)):
+            self.assertEqual(team.watch(), 0)
+        self.assertIn("1 ▾ chief · trading  1 working", out.getvalue())
+        self.assertIn("Ctrl+C to close", out.getvalue())
