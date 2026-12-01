@@ -2,7 +2,8 @@
 """UserPromptSubmit: record the user's prompt as a signal, in registered projects only.
 
 Main session only. A prompt that reads like a standing rule is also recorded as a
-stated_rule_candidate for the brain to weigh.
+stated_rule_candidate for the brain to weigh, and the session is told to start the brain now,
+so the rule becomes a lesson (or a question for the user) within this session.
 """
 import sys
 
@@ -10,7 +11,7 @@ sys.dont_write_bytecode = True  # keep the plugin folder free of __pycache__
 
 import re
 
-from _common import factory_role, read_input, registered_project, run
+from _common import emit_context, factory_role, read_input, registered_project, run
 
 PASTED = re.compile(r"<pasted_content id=\"[^\"]*\">[\s\S]*?</pasted_content id=\"[^\"]*\">")
 FENCED = re.compile(r"```[\s\S]*?(```|$)")
@@ -68,6 +69,14 @@ TASK_BOUND = re.compile(
 )
 
 
+BRAIN_NOW = (
+    "The user's prompt states a standing rule; the agent-factory recorded it. Follow it for the rest of "
+    "this session. When you are between steps, start the agent-factory:brain subagent in the background "
+    "with the prompt \"Consolidate pending signals.\" so it becomes a lesson. Don't ask the user first, "
+    "don't wait for it, and don't start a second one while one runs."
+)
+
+
 def is_rule(sentence):
     if STANDING.search(sentence) or ALWAYS_NEVER.search(sentence):
         return True
@@ -122,6 +131,9 @@ def main():
             session_id=session,
             meta={"prompt_excerpt": prompt[:500]},
         )
+        # Turn it into a lesson now, not at the next session's start, so a rule that needs the
+        # user's yes is asked about while they still remember saying it.
+        emit_context("UserPromptSubmit", BRAIN_NOW)
 
 
 run(main)

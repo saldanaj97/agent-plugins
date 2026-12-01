@@ -71,7 +71,9 @@ Lessons have a trust level:
 
 - **active**: applied as a rule. A rule you state yourself is active at once.
 - **trial**: inferred by the brain; applied and marked "on trial". It becomes active after three confirmations with no contradiction. A contradiction retires it, and a trial lesson unused for 60 days is retired.
-- **proposed**: waits for you. Any lesson that loosens a limit (skipping review or tests, pushing or merging without asking, broader permissions) starts here, and only you can accept it. A contradicted active lesson also comes back here.
+- **proposed**: waits for you. A lesson that loosens a hard limit starts here, even when you stated it, and only you can accept it. The hard limits: pushing or opening pull requests without asking, merging, deploying or publishing, skipping review, skipping tests or checks, wider permissions, deleting data, branches or files outside the change, and messages or provider changes outside your machine. A contradicted active lesson also comes back here. Your session asks you about each proposed lesson once (Accept, Edit or Skip), so you rarely need `/agent-factory:brain` for it; a skipped one keeps waiting in the status line.
+
+When you state a rule in a session, the session starts the brain in the background right away, so the rule becomes a lesson (or that one question) before the session ends.
 - **retired**: no longer applied.
 
 The same lesson learned in two or more projects is promoted to a lesson for all your projects.

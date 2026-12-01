@@ -65,7 +65,7 @@ def _text_arg(value):
 def _lesson_line(l):
     where = l["scope"] if l["scope"] == "user" else f"project:{l.get('project')}"
     roles = ",".join(l["roles"])
-    flags = " safety" if l.get("safety") else ""
+    flags = (f" loosens:{l['loosens']}" if l.get("loosens") else " safety") if l.get("safety") else ""
     return f"{l['id']}  {l['status']:<8} {where}  [{roles}]{flags}  {l['rule']}"
 
 
@@ -240,6 +240,7 @@ def cmd_lesson(a):
         lid = lessons.add_lesson(
             a.rule, why=a.why, scope=scope, project=project if scope == "project" else None,
             roles=roles, source=a.source, status=a.status, safety=a.safety, evidence=evidence,
+            loosens=a.loosens,
         )
         _out(lid)
         return 0
@@ -575,7 +576,10 @@ def build_parser():
     x.add_argument("--scope", choices=lessons.SCOPES)
     x.add_argument("--roles", default="all", help="all, or a comma list of roles")
     x.add_argument("--source", choices=lessons.SOURCES, default="stated")
-    x.add_argument("--safety", action="store_true", help="the rule loosens a limit; it starts as proposed")
+    x.add_argument("--loosens", choices=list(lessons.HARD_LIMITS),
+                   help="the hard limit the rule loosens; the lesson waits for the user as proposed. "
+                        + "; ".join(f"{k}: {v}" for k, v in lessons.HARD_LIMITS.items()))
+    x.add_argument("--safety", action="store_true", help="older form of --loosens with no limit named; prefer --loosens")
     x.add_argument("--evidence", help="comma list of event ids")
     x.add_argument("--status", choices=lessons.STATUSES)
     x.add_argument("--project")
