@@ -6,6 +6,10 @@ export type Member = {
   status: string
   label: string
   startTime: number
+  // When it went quiet (idle, done, stopped or failed); cleared when it works again.
+  since?: number
+  // Quiet past its linger: kept in the team's history, left out of the panel.
+  hidden?: boolean
 }
 
 declare module 'claude-code' {
@@ -13,8 +17,9 @@ declare module 'claude-code' {
     'agent-factory': {
       chiefActive: boolean
       panelOverride: string
+      panelLayout: string
       team: Shaped<Member[]>
-      paneAsked: boolean
+      paneDismissed: boolean
     }
   }
 }

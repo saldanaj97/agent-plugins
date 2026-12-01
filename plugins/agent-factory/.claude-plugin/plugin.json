@@ -24,8 +24,20 @@
     "team_panel": {
       "type": "boolean",
       "title": "Team panel",
-      "description": "Show the live team panel (the chief, its leads and their workers) above the prompt, and as a side pane in the desktop app and VS Code. /agent-factory:panel on|off changes it for one session.",
+      "description": "Show the live team panel (the chief, its leads and their workers) in the terminal, and as a side pane in the desktop app and VS Code. /agent-factory:panel on|off changes it for one session.",
       "default": true,
+      "required": false
+    },
+    "team_panel_layout": {
+      "type": "string",
+      "title": "Team panel layout",
+      "description": "How the terminal shows the team panel. sidebar: the tree docks beside the transcript in a fullscreen terminal, with one summary line above the prompt; a narrower terminal gets the live layout (default). live: above the prompt, only the roles still working. folded: the tree above the prompt, each finished lead's workers folded into its row. In every layout a finished or idle role drops off after 3 minutes. /agent-factory:panel sidebar|live|folded changes it for one session.",
+      "options": [
+        "sidebar",
+        "live",
+        "folded"
+      ],
+      "default": "sidebar",
       "required": false
     },
     "brain_runs": {

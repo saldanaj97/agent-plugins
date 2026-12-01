@@ -1,7 +1,7 @@
 ---
 name: panel
-description: Turn agent-factory's live team panel on or off for this session, or open it as a side pane. The user runs this; don't run it yourself.
-argument-hint: on|off|pane
+description: Turn agent-factory's live team panel on or off for this session, open it as a side pane, or switch its terminal layout (sidebar, live or folded). The user runs this; don't run it yourself.
+argument-hint: on|off|pane|sidebar|live|folded
 disable-model-invocation: true
 ---
 
