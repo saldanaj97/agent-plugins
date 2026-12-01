@@ -240,6 +240,22 @@ class Guard(Scratch):
 class ReviewRegressions(Scratch):
     """Inputs an independent review found slipping through or falsely blocked."""
 
+    def test_settings_guard_ignores_unrelated_writes(self):
+        cmd = ("cat > .claude-plugin/marketplace.json <<'EOF'\n{\"name\": \"repo-knowledge-builder\"}\nEOF\n"
+               "printf '.claude/settings.local.json\\n' > .gitignore")
+        self.assertEqual(self.hook(self.main, cmd)[0], ALLOW)
+        self.assertEqual(self.hook(self.main, "git commit -m 'repo-knowledge-builder: note settings.json'")[0], ALLOW)
+
+    def test_settings_guard_still_blocks_settings_writes(self):
+        for cmd in [
+            "echo '{\"enabledPlugins\": {\"repo-knowledge-builder@m\": false}}' > .claude/settings.json",
+            "sed -i '' '/repo-knowledge-builder/d' ~/.claude/settings.json",
+            "python3 - <<'EOF'\nimport json; p='settings.json'; d=json.load(open(p)); d['enabledPlugins'].pop('repo-knowledge-builder@m')\nEOF",
+            "bash -c \"jq 'del(.enabledPlugins)' s > settings.local.json # repo-knowledge-builder\"",
+            "cp /tmp/x .claude/settings.json # repo-knowledge-builder",
+        ]:
+            self.assertEqual(self.hook(self.main, cmd)[0], BLOCK, cmd)
+
     def setUp(self):
         super().setUp()
         self.enable(on_base=True)

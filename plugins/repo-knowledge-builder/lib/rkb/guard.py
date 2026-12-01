@@ -75,6 +75,16 @@ def _git_read(argv):
     return k < len(argv) and argv[k] in GIT_READS
 
 
+def _git_records(argv):
+    """git commit, tag or notes: they write history, never a working-tree file."""
+    if os.path.basename(argv[0]) != "git":
+        return False
+    k = 1
+    while k < len(argv) and argv[k].startswith("-"):
+        k += 2 if argv[k] in ("-C", "-c") else 1
+    return k < len(argv) and argv[k] in ("commit", "tag", "notes")
+
+
 def _plugin_lines(text):
     """The settings entries that name this plugin: (key path, value) pairs from the JSON, or the
     raw lines when it doesn't parse."""
@@ -112,6 +122,40 @@ def _touches_plugin_entry(path, tool_name, tool_input):
     return False
 
 
+_SETTINGS_WORD = re.compile(r"settings(\.local)?\.json")
+_SETTINGS_REDIRECT = re.compile(r">>?\s*['\"]?[^\s;&|<>]*settings(\.local)?\.json")
+
+
+def _writes_settings(command):
+    """True when the command could write a Claude settings file: a redirect into one, or a command
+    that isn't read-only with a settings path in its arguments or in the heredoc it reads."""
+    if _SETTINGS_REDIRECT.search(command):
+        return True
+
+    def walk(text, depth=0):
+        subs = []
+        for words, docs, _ in cmdparse._commands(cmdparse.tokenize(text, subs)):
+            w = cmdparse._strip_prefix(words)
+            if not w:
+                continue
+            prog = os.path.basename(w[0])
+            if depth < 4 and (prog in cmdparse.SHELLS or prog == "eval"):
+                inner = [w[k + 1] for k, x in enumerate(w[1:], 1)
+                         if x.startswith("-") and "c" in x and k + 1 < len(w)][:1]
+                if prog == "eval":
+                    inner = [" ".join(w[1:])]
+                if any(walk(t, depth + 1) for t in inner + docs):
+                    return True
+                continue
+            if prog in READ_ONLY or _git_read(w) or _git_records(w):
+                continue
+            if any(_SETTINGS_WORD.search(x) for x in w[1:] + docs):
+                return True
+        return depth < 4 and any(walk(sub, depth + 1) for sub in subs)
+
+    return walk(command)
+
+
 def _settings_text(path):
     try:
         with open(os.path.expanduser(path), encoding="utf-8") as f:
@@ -143,7 +187,7 @@ def check(tool_name, tool_input):
                 if prog == "claude" and len(w) > 2 and w[1] == "plugin" and \
                         w[2] in ("disable", "uninstall", "remove", "rm") and any(config.PLUGIN_NAME in x for x in w):
                     return "Do not disable or uninstall the PR quiz plugin. Ask the user if it should be turned off."
-            if writes and config.PLUGIN_NAME in cmd and re.search(r"settings(\.local)?\.json", cmd):
+            if config.PLUGIN_NAME in cmd and _writes_settings(cmd):
                 return "Do not change Claude settings that enable or disable the PR quiz plugin."
         return None
     if tool_name in ("Write", "Edit", "MultiEdit", "NotebookEdit"):
