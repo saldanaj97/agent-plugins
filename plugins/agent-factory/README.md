@@ -33,6 +33,7 @@ Names carry the rank, and each rank has one color wherever Claude Code shows age
 | lead-design | agent | Interface and interaction design |
 | lead-marketing | agent | Marketing plans; starts worker-writer and worker-brand for drafts and brand checks |
 | lead-ops | agent | Release checks and incidents |
+| lead-research | agent | Research questions answered with cited sources; picks docs, web search, scraping, papers or law by what each part needs, and uses the advisor when one is configured |
 | brain | agent | Turns captured signals into lessons |
 
 Lessons written for the names before 0.2.0 (`eng-lead`, `implementer` and so on) still apply to the renamed roles.

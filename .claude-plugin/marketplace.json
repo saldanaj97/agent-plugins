@@ -6,7 +6,7 @@
     {
       "name": "agent-factory",
       "source": "./plugins/agent-factory",
-      "description": "A chief, five leads and their workers that take work to an open pull request or a finished draft, and learn your preferences as they go.",
+      "description": "A chief, six leads and their workers that take work to an open pull request or a finished draft, and learn your preferences as they go.",
       "category": "productivity"
     },
     {
