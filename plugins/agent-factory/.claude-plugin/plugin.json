@@ -1,6 +1,6 @@
 {
   "name": "agent-factory",
-  "version": "0.6.0",
+  "version": "0.7.0",
   "description": "A software factory in Claude Code: a chief, five leads and their workers take work to an open pull request or a finished draft, and learn your preferences as they go.",
   "author": {
     "name": "saldanaj97"
