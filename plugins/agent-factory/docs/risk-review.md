@@ -1,0 +1,174 @@
+# Risk-adaptive review
+
+Status: design accepted 2026-12-02; phase 1a (policy and floor check) in progress. Nothing below is measured yet.
+
+Plan of record in Notion: "Agent Factory — Risk-Adaptive Code Review" (Documents). This file is the repo copy of the design, the decisions and the evidence.
+
+## Problem
+
+Agents open pull requests across five to eight repositories faster than one person can rebuild context and review them. Human attention should follow consequences (impact, reversibility, protected invariants), not diff size, and every review should start from intent and evidence rather than files.
+
+## 1. What exists (verified 2026-12-02)
+
+| Area | Today | Source |
+| --- | --- | --- |
+| Sizing | `lead-eng` sizes work small / standard / large. Small excludes auth, permissions, billing, user data, migrations, schema; small gets no independent checker | `agents/lead-eng.md`, "Size the work" |
+| Checkers | verifier (standard), tester + reviewer (large), all read-only, rated findings, receipts | `agents/worker-*.md` |
+| Merge safety | `guard.py` blocks every role from merging and force-pushing; only lead-eng pushes | `hooks/guard.py` |
+| Human-approved loosening | Lessons that loosen a hard limit (`skip-review`, `skip-checks`, ...) start `proposed`; only the user accepts | `lib/agent_factory/lessons.py` `HARD_LIMITS` |
+| PR tracking | `prs track` records factory PRs and handback shas; `prs sync` records outcomes (minimal below `vcs.level=factory-prs`) | `lib/agent_factory/prs.py` |
+| Telemetry | Append-only events per project: `pr_outcome`, `check_failure`, `user_commit`, `post_merge_fix` (opt-in levels) | `lib/agent_factory/events.py` |
+| Queue | Per-project Markdown items (`queue list`), chief's "what is waiting" lists PRs oldest first | `lib/agent_factory/queue_items.py`, `skills/chief` |
+
+Across the repos (survey of the last 30 PRs each):
+
+- Only career-ops-client (18/30) and trading (22/22) PRs carry the factory marker. atlaris (30) and tidyhand (28) PRs come from other sessions, so a queue limited to `prs.json` would miss about half the load.
+- Required CI checks exist only in atlaris (CircleCI + Vercel). trading's review rule is bypassed by the admin. The PR quiz hooks (atlaris, tidyhand, career-ops-client) are the de facto human gate, each with its own docs-only exemption.
+- Median time to merge is 0.2 to 1.0 h on median diffs of 218 to 451 lines. All 39 recorded `pr_outcome` events are minimal (merge or close only). No review-time data exists.
+
+Not available: Claude Approvals (needs a Team or Enterprise Claude plan; no repo has a policy file). Revisit if that changes; its path rules map onto this policy.
+
+## 2. Integration points
+
+| Point | Use |
+| --- | --- |
+| `agent-factory` CLI | New `review` command group: `floor`, `record`, `queue` |
+| `lead-eng` step 9-10 (before push, at PR open) | Phase 2: request classification; stop before the implementer when the preliminary tier is critical |
+| `prs sync` | Phase 2: detect new heads, mark packets stale |
+| chief "what is waiting" | Phase 1c: use `review queue` ordering |
+| `guard.py` | Phase 1b: block roles from editing review-policy files |
+| lessons `HARD_LIMITS` | Phase 3: policy relaxations proposed as `loosens: skip-review` lessons |
+| events | Phase 3: `review_classified`, `review_override`, `review_audit` kinds |
+
+## 3. Decisions
+
+| Date | Decision | Why | Gets harder |
+| --- | --- | --- | --- |
+| 2026-12-02 | Build inside this plugin, not a new repo or the old script core | Reuses CLI, guard, events, lessons; ships to every project through the existing install | Plugin grows; the review module must stay optional |
+| 2026-12-02 | The queue covers every open PR in registered repos, not only factory PRs | Half the load comes from other sessions | Needs `gh search`, rate limits, PRs with no handoff context |
+| 2026-12-02 | Classification runs locally, on demand (no GitHub Action in phase 1) | No new infrastructure; only one repo has real CI | Nothing classifies a PR until a session asks; stale until then |
+| 2026-12-02 | Repository overrides live in each repo at `.agents/review-policy.json` | Versioned with the code, reviewed by PR, and a change to it is itself high risk | The plugin now reads (never writes) a file in repos |
+| 2026-12-02 | Policy files are JSON | Plugin is standard library only (no YAML parser) | Comments go in `"note"` fields |
+| 2026-12-02 | Two-stage classification: deterministic floor, then an independent judge that can only raise above the floor | Floors must not depend on a model; judgment needs a model | Two outputs to keep consistent; code enforces `tier >= floor` |
+| 2026-12-02 | Size (how much checking) stays separate from risk (how much human attention); risk high or above forces at least standard size | Different questions; small-but-dangerous diffs exist | Two labels on one PR |
+
+## 4. Risk policy
+
+### Tiers
+
+| Tier | Meaning | Human sees |
+| --- | --- | --- |
+| low | Isolated, easily reverted, validated, no protected category | Objective, classification rationale, validation evidence, findings; diff collapsed |
+| medium | Localized behavior change with some uncertainty | + decisions, acceptance criteria, targeted semantic diffs |
+| high | Protected category or broad behavioral impact | + architectural decisions, every consequential change; human approval |
+| critical | Irreversible or destructive, major infrastructure, sensitive-data operation | Design approved before implementation; thorough post-implementation review |
+
+The full diff is always one link away.
+
+### Global floors (cannot be lowered)
+
+`auth`, `security-privacy`, `secrets`, `data-integrity` (migrations, schema, deletion), `payments`, `prod-infra` (deploy workflows, IaC, CI), `breaking-interface`, `agent-governance` (agent permissions, hooks, settings, agent instructions), `review-policy` (this policy, CODEOWNERS, quiz and review hooks). Each is high; destructive data operations (`DROP`, `TRUNCATE`, unbounded `DELETE`) are critical. Patterns are in `policy/review-policy.default.json`.
+
+A category matches on changed paths (glob) or on added lines (regex). Path matches are the primary signal; content patterns catch protected code outside the expected folders.
+
+### Repository overrides
+
+`.agents/review-policy.json` in the repo, same schema. Merge rules, enforced in code:
+
+- `categories`: a repo may add categories, add paths and patterns to global ones, and raise a floor. A lower floor is ignored with a warning.
+- `low_eligible`: a repo may add paths that can be low risk (still subject to the floors).
+- Unknown keys are rejected, so a typo cannot silently drop a rule.
+
+### Factors the judge rates
+
+blast radius, reversibility, complexity, test coverage, uncertainty: each `low | medium | high` with one line of why.
+
+### Low-risk eligibility (all must hold)
+
+1. No category matched (floor is low).
+2. Independent validation exists: CI green on the head, or the classifier ran the project's checks.
+3. No unresolved critical or high finding.
+4. Judge confidence is high.
+
+Experimental low candidates (tracked separately in calibration): isolated bug fixes, minor dependency updates, internal refactors, cosmetic UI, small UI behavior changes. A dependency update is never low by default.
+
+### Confidence
+
+Separate from the tier. `low` confidence raises the tier one step; `medium` confidence makes a low tier medium. Unclassified PRs show as high in the queue.
+
+## 5. Review packet schema (v1)
+
+Stored at `<data>/reviews/<owner>-<repo>-<n>.json`, one entry per classified head sha.
+
+```json
+{
+  "schema": 1,
+  "pr": {"repo": "owner/name", "number": 12, "url": "", "title": "", "author": "", "base": "main",
+         "head_sha": "", "factory": true},
+  "classified_at": "2026-12-02T00:00:00Z",
+  "policy": {"global_version": 1, "repo_policy": ".agents/review-policy.json@<blob sha> | null"},
+  "risk": {
+    "tier": "low|medium|high|critical",
+    "floor": "low|medium|high|critical",
+    "confidence": "high|medium|low",
+    "categories": [{"id": "auth", "floor": "high", "evidence": [{"file": "", "match": "path|content", "pattern": ""}]}],
+    "factors": {"blast_radius": {"rating": "low", "why": ""}, "reversibility": {}, "complexity": {},
+                "test_coverage": {}, "uncertainty": {}},
+    "rationale": "",
+    "escalations": ["confidence low: medium -> high"]
+  },
+  "intent": {"objective": "", "issue": "", "context": ""},
+  "decisions": [{"decision": "", "rationale": "", "alternatives": [""], "tradeoff": ""}],
+  "validation": {
+    "independent": true,
+    "checks": [{"name": "", "source": "ci|classifier|lead-eng", "result": "pass|fail|not_run", "detail": ""}],
+    "acceptance": [{"criterion": "", "status": "pass|fail|unchecked", "evidence": ""}]
+  },
+  "changes": [{"behavior": "", "files": [""], "consequential": true, "link": ""}],
+  "regressions": [{"risk": "", "where": "", "mitigation": ""}],
+  "concerns": [{"severity": "critical|high|medium|low", "text": ""}],
+  "audit": {"sampled": false}
+}
+```
+
+Rendering by tier: low shows `risk`, `intent.objective`, `validation`, `concerns`; medium adds `decisions`, `acceptance`, flagged `changes`; high and critical show everything, consequential changes first. The packet is posted as one comment kept up to date (not the PR body: tidyhand and kindle-dashboard CI rewrite bodies) and as a `risk:<tier>` label.
+
+Revisions: the packet keeps `head_sha`. A newer head makes the packet stale; reclassification reviews the delta from the last classified sha and drops validation evidence for files the delta touched.
+
+## 6. Orchestration
+
+```
+gh search (registered repos, open PRs) ──> review queue ──> grouped by tier, then project
+            │                                   │
+            └─ unclassified or stale ──> review floor (CLI) ──> worker-risk (read-only judge)
+                                                                     │
+                                         review record (validates tier >= floor, stores, labels, comments)
+```
+
+Human merge approval stays. No auto-merge until reliability is shown and the user approves it.
+
+## 7. Phases
+
+| Phase | Delivers | Estimate |
+| --- | --- | --- |
+| 1a | Global policy, repo merge, `review floor` on a diff or PR; tests | half a day |
+| 1b | Packet schema validation, `review record`, label and comment; guard on policy files | half a day |
+| 1c | `worker-risk` agent, `review queue`, chief integration | 1 day |
+| 1d | Backtest on the last 30 PRs per repo; user labels a sample; tune patterns | half a day + user time |
+| 2 | lead-eng integration, critical pre-approval stop, stale detection in `prs sync` | 1 day |
+| 3 | Events, weekly calibration report, 10% random audit of low tier, relaxations as proposed lessons | 1 day |
+| 4 | Auto-merge for a narrow class, only on user approval with pilot evidence | not scheduled |
+
+## 8. Evaluation
+
+Baseline (before phase 2): per repo, PR count per week, median time to merge, median diff size (from GitHub). Human review minutes: not captured today; phase 3 adds `review open <pr>` timing from the queue plus a weekly self-report.
+
+Acceptance criteria:
+
+- Backtest: zero PRs touching a global floor category classified below high (floor recall 100% on the labeled sample).
+- Pilot (30 or more classified PRs): user tier overrides at most 10%; every override recorded.
+- Low tier: no severe escaped defect (revert, post-merge fix, corrective PR) across 30 or more low merges; 10% random audit finds no high finding.
+- Review effort: median review minutes for low-tier PRs under 3, and lower queue latency than baseline for low and medium.
+- Tighten a category after one severe or two repeated failures; relax only with evidence and user acceptance.
+
+Open: review-time capture method, `vcs.level` per project (escaped-defect signals need `local` or higher), audit sample size per project.
