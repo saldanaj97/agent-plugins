@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "note": "Global review-risk floors. A repository's .agents/review-policy.json may add categories, add paths and patterns, raise floors and add low_eligible paths; it can never lower a floor here. paths are globs on changed files (** spans folders; a glob without / matches the file name anywhere). patterns are case-insensitive regexes on added lines; critical_patterns make the category critical. See docs/risk-review.md.",
+  "note": "Global review-risk floors. A repository's .agents/review-policy.json may add categories, add paths and patterns, raise floors and add low_eligible paths; it can never lower a floor here. paths are globs on changed files (** spans folders; a glob without / matches the file name anywhere). patterns are case-insensitive regexes on added lines; critical_patterns make the category critical. low_eligible_add_only paths (tests) count as low-eligible only when the change removes no lines from them: pruning or rewriting tests weakens validation. See docs/risk-review.md.",
   "categories": {
     "auth": {
       "label": "Authentication and authorization",
@@ -59,5 +59,6 @@
       "patterns": ["\\b(it|test|describe)\\.skip\\(", "\\bxit\\(|\\bxdescribe\\(", "--no-verify\\b", "\\beslint-disable\\b", "@ts-ignore|@ts-expect-error", "\\bswiftlint:disable\\b"]
     }
   },
-  "low_eligible": ["**/*.md", "**/*.mdx", "**/*.txt", "docs/**", "**/*.png", "**/*.jpg", "**/*.jpeg", "**/*.gif", "**/*.svg", "**/*.webp", "**/*.ico", "**/*.pdf", "**/*.css", "**/*.scss", "**/test/**", "**/tests/**", "**/__tests__/**", "**/*.test.*", "**/*.spec.*", "**/*Tests/**", "**/*Tests.swift", "**/*.xcassets/**", "**/*.snap", "**/*.lproj/**", "**/*.xcstrings"]
+  "low_eligible": ["**/*.md", "**/*.mdx", "**/*.txt", "docs/**", "**/*.png", "**/*.jpg", "**/*.jpeg", "**/*.gif", "**/*.svg", "**/*.webp", "**/*.ico", "**/*.pdf", "**/*.css", "**/*.scss", "**/*.xcassets/**", "**/*.lproj/**", "**/*.xcstrings"],
+  "low_eligible_add_only": ["**/test/**", "**/tests/**", "**/__tests__/**", "**/*.test.*", "**/*.spec.*", "**/*Tests/**", "**/*Tests.swift", "**/*.snap"]
 }

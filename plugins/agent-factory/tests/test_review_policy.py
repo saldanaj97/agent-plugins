@@ -95,6 +95,20 @@ class FloorTest(FactoryTestCase):
         r = rp.floor(diff_for("docs/big.md", ["x"] * (rp.LARGE_LINES + 1)), p)
         self.assertEqual((r["floor"], r["prior"]), ("low", "medium"))
 
+    def test_non_git_diff_text_fails_closed(self):
+        p, _ = policy()
+        plain = "--- a.sql\n+++ a.sql\n@@ -1 +1 @@\n-x\n+DROP TABLE users;\n"
+        with self.assertRaises(AFError):
+            rp.floor(plain, p)
+        self.assertEqual(rp.floor("", p)["files"], 0)
+
+    def test_added_tests_are_low_eligible_but_pruned_tests_are_not(self):
+        p, _ = policy()
+        added = rp.floor(diff_for("src/a.test.ts", ["it('works', () => {})"]), p)
+        self.assertEqual(added["prior"], "low")
+        pruned = rp.floor(diff_for("src/a.test.ts", [], removed=3), p)
+        self.assertEqual((pruned["floor"], pruned["prior"]), ("low", "medium"))
+
     def test_agent_instructions_are_governance(self):
         p, _ = policy()
         r = rp.floor(diff_for("AGENTS.md", ["- new rule"]), p)

@@ -18,7 +18,8 @@ from .util import AFError
 TIERS = ("low", "medium", "high", "critical")
 GLOBAL_VERSION = 1
 REPO_POLICY_PATH = ".agents/review-policy.json"
-TOP_KEYS = {"version", "note", "categories", "low_eligible"}
+TOP_KEYS = {"version", "note", "categories", "low_eligible", "low_eligible_add_only"}
+LIST_KEYS = ("low_eligible", "low_eligible_add_only")
 CAT_KEYS = {"label", "floor", "paths", "patterns", "critical_patterns", "note"}
 MAX_EVIDENCE = 5
 LARGE_LINES = 400
@@ -66,9 +67,10 @@ def _check(doc, where):
                     re.compile(p, re.IGNORECASE)
                 except re.error as e:
                     raise AFError(f"{where}: category {cid}: bad pattern {p!r}: {e}")
-    le = doc.get("low_eligible", [])
-    if not isinstance(le, list) or not all(isinstance(x, str) for x in le):
-        raise AFError(f"{where}: low_eligible must be a list of strings")
+    for key in LIST_KEYS:
+        le = doc.get(key, [])
+        if not isinstance(le, list) or not all(isinstance(x, str) for x in le):
+            raise AFError(f"{where}: {key} must be a list of strings")
     return doc
 
 
@@ -95,7 +97,7 @@ def merge(global_doc, repo_doc=None):
                   "patterns": list(c.get("patterns", [])),
                   "critical_patterns": list(c.get("critical_patterns", [])), "source": "global"}
             for cid, c in global_doc["categories"].items()}
-    low = list(global_doc.get("low_eligible", []))
+    low = {k: list(global_doc.get(k, [])) for k in LIST_KEYS}
     warnings = []
     if repo_doc:
         for cid, c in repo_doc.get("categories", {}).items():
@@ -116,8 +118,9 @@ def merge(global_doc, repo_doc=None):
                 cats[cid] = {"label": c.get("label", cid), "floor": c["floor"], "paths": list(c.get("paths", [])),
                              "patterns": list(c.get("patterns", [])),
                              "critical_patterns": list(c.get("critical_patterns", [])), "source": "repo"}
-        low += [x for x in repo_doc.get("low_eligible", []) if x not in low]
-    return {"version": global_doc.get("version", GLOBAL_VERSION), "categories": cats, "low_eligible": low}, warnings
+        for k in LIST_KEYS:
+            low[k] += [x for x in repo_doc.get(k, []) if x not in low[k]]
+    return {"version": global_doc.get("version", GLOBAL_VERSION), "categories": cats, **low}, warnings
 
 
 # ------------------------------------------------------------------ globs
@@ -254,6 +257,10 @@ def _compiled(patterns):
 def floor(diff_text, policy):
     """The deterministic floor for a diff under a merged policy."""
     files = parse_diff(diff_text)
+    if not files and (diff_text or "").strip():
+        # Fail closed: text that isn't a git diff (plain diff -u, an error page) must not read as "no change".
+        raise AFError("the diff has content but no git file headers (diff --git); use git diff or the --base/--pr "
+                      "options")
     cats_out = []
     result = "low"
     for cid, c in policy["categories"].items():
@@ -281,8 +288,13 @@ def floor(diff_text, policy):
     additions = sum(len(f["added"]) for f in files)
     deletions = sum(f["removed"] for f in files)
     text_files = [f for f in files if not f["binary"]]
-    low_eligible = bool(files) and all(
-        any(path_matches(f["path"], pat) for pat in policy.get("low_eligible", [])) for f in files)
+    def eligible(f):
+        if any(path_matches(f["path"], pat) for pat in policy.get("low_eligible", [])):
+            return True
+        return f["removed"] == 0 and any(path_matches(f["path"], pat)
+                                         for pat in policy.get("low_eligible_add_only", []))
+
+    low_eligible = bool(files) and all(eligible(f) for f in files)
     large = additions + deletions > LARGE_LINES or len(text_files) > LARGE_FILES
     if result != "low":
         prior = result

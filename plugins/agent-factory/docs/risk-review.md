@@ -1,6 +1,6 @@
 # Risk-adaptive review
 
-Status: design accepted 2026-12-02; phase 1a (policy and floor check) in progress. Nothing below is measured yet.
+Status: four decisions made by the user on 2026-12-02 (marked "user" below); the rest are proposed. Phase 1a (policy and floor check) is built and tested; nothing below is measured yet.
 
 Plan of record in Notion: "Agent Factory — Risk-Adaptive Code Review" (Documents). This file is the repo copy of the design, the decisions and the evidence.
 
@@ -26,7 +26,7 @@ Across the repos (survey of the last 30 PRs each):
 - Required CI checks exist only in atlaris (CircleCI + Vercel). trading's review rule is bypassed by the admin. The PR quiz hooks (atlaris, tidyhand, career-ops-client) are the de facto human gate, each with its own docs-only exemption.
 - Median time to merge is 0.2 to 1.0 h on median diffs of 218 to 451 lines. All 39 recorded `pr_outcome` events are minimal (merge or close only). No review-time data exists.
 
-Not available: Claude Approvals (needs a Team or Enterprise Claude plan; no repo has a policy file). Revisit if that changes; its path rules map onto this policy.
+Claude Approvals: verified that it needs a Team or Enterprise Claude plan and that no repo has a policy file. Assumed, not checked: the user's plan doesn't include it. Revisit if it does; its path rules map onto this policy.
 
 ## 2. Integration points
 
@@ -42,15 +42,16 @@ Not available: Claude Approvals (needs a Team or Enterprise Claude plan; no repo
 
 ## 3. Decisions
 
-| Date | Decision | Why | Gets harder |
-| --- | --- | --- | --- |
-| 2026-12-02 | Build inside this plugin, not a new repo or the old script core | Reuses CLI, guard, events, lessons; ships to every project through the existing install | Plugin grows; the review module must stay optional |
-| 2026-12-02 | The queue covers every open PR in registered repos, not only factory PRs | Half the load comes from other sessions | Needs `gh search`, rate limits, PRs with no handoff context |
-| 2026-12-02 | Classification runs locally, on demand (no GitHub Action in phase 1) | No new infrastructure; only one repo has real CI | Nothing classifies a PR until a session asks; stale until then |
-| 2026-12-02 | Repository overrides live in each repo at `.agents/review-policy.json` | Versioned with the code, reviewed by PR, and a change to it is itself high risk | The plugin now reads (never writes) a file in repos |
-| 2026-12-02 | Policy files are JSON | Plugin is standard library only (no YAML parser) | Comments go in `"note"` fields |
-| 2026-12-02 | Two-stage classification: deterministic floor, then an independent judge that can only raise above the floor | Floors must not depend on a model; judgment needs a model | Two outputs to keep consistent; code enforces `tier >= floor` |
-| 2026-12-02 | Size (how much checking) stays separate from risk (how much human attention); risk high or above forces at least standard size | Different questions; small-but-dangerous diffs exist | Two labels on one PR |
+| Date | By | Decision | Why | Gets harder |
+| --- | --- | --- | --- | --- |
+| 2026-12-02 | user | Build inside this plugin, not a new repo or the old script core | Reuses CLI, guard, events, lessons; ships to every project through the existing install | Plugin grows; the review module must stay optional |
+| 2026-12-02 | user | The queue covers every open PR in registered repos, not only factory PRs | Half the load comes from other sessions | Needs `gh search`, rate limits, PRs with no handoff context |
+| 2026-12-02 | user | Classification runs locally, on demand (no GitHub Action in phase 1) | No new infrastructure; only one repo has real CI | Nothing classifies a PR until a session asks; stale until then |
+| 2026-12-02 | user | Repository overrides live in each repo at `.agents/review-policy.json` | Versioned with the code, reviewed by PR, and a change to it is itself high risk | The plugin now reads (never writes) a file in repos |
+| 2026-12-02 | proposed | Policy files are JSON | Plugin is standard library only (no YAML parser) | Comments go in `"note"` fields |
+| 2026-12-02 | proposed | Two-stage classification: deterministic floor, then an independent judge that can only raise above the floor; `review record` recomputes the floor and never trusts a packet's | Floors must not depend on a model; judgment needs a model | Two outputs to keep consistent; code enforces `tier >= floor` |
+| 2026-12-02 | proposed | Size (how much checking) stays separate from risk (how much human attention); risk high or above forces at least standard size | Different questions; small-but-dangerous diffs exist | Two labels on one PR |
+| 2026-12-02 | proposed | The packet is a comment updated in place, not a section of the PR body (the user's pick said body) | tidyhand and kindle-dashboard CI rewrite PR bodies | One more comment per PR |
 
 ## 4. Risk policy
 
@@ -85,10 +86,13 @@ blast radius, reversibility, complexity, test coverage, uncertainty: each `low |
 
 ### Low-risk eligibility (all must hold)
 
-1. No category matched (floor is low).
+1. No category matched (floor is low), and every file is low-eligible. Test files are eligible only when the change adds to them and removes nothing (`low_eligible_add_only`): pruning or rewriting tests weakens validation.
 2. Independent validation exists: CI green on the head, or the classifier ran the project's checks.
 3. No unresolved critical or high finding.
 4. Judge confidence is high.
+5. The repository records escaped defects: its `vcs.level` is `local` or higher. Otherwise the tier is at least medium, because a loose tier that can't be measured can't be tuned.
+
+Gap (verified 2026-12-02): the existing `post_merge_fix` and `user_commit` signals cover only factory work (commits recorded by `vcs handback`). PRs from other sessions, which are all of atlaris and tidyhand today, have no defect tracking at any level. Phase 3 must extend revert and quick-fix detection to every classified PR, keyed by its packet.
 
 Experimental low candidates (tracked separately in calibration): isolated bug fixes, minor dependency updates, internal refactors, cosmetic UI, small UI behavior changes. A dependency update is never low by default.
 
