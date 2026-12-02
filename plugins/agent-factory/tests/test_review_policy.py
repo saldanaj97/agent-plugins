@@ -1,0 +1,179 @@
+import json
+import subprocess
+
+from helpers import FactoryTestCase
+
+from agent_factory import review, review_policy as rp
+from agent_factory.util import AFError
+
+
+def diff_for(path, added=(), removed=0, new=False):
+    lines = [f"diff --git a/{path} b/{path}"]
+    if new:
+        lines += ["new file mode 100644", "--- /dev/null"]
+    else:
+        lines += [f"--- a/{path}"]
+    lines += [f"+++ b/{path}", f"@@ -1,{removed} +1,{len(added)} @@"]
+    lines += ["-old" for _ in range(removed)]
+    lines += ["+" + a for a in added]
+    return "\n".join(lines) + "\n"
+
+
+def policy(repo=None):
+    return rp.merge(rp.load_global(), repo)
+
+
+class GlobTest(FactoryTestCase):
+    def test_double_star_spans_zero_or_more_folders(self):
+        self.assertTrue(rp.path_matches("README.md", "**/*.md"))
+        self.assertTrue(rp.path_matches("a/b/c.md", "**/*.md"))
+        self.assertTrue(rp.path_matches("supabase/migrations/001.sql", "**/migrations/**"))
+        self.assertFalse(rp.path_matches("src/migrate.ts", "**/migrations/**"))
+
+    def test_pattern_without_slash_matches_file_name_anywhere(self):
+        self.assertTrue(rp.path_matches("deep/dir/Dockerfile", "Dockerfile"))
+        self.assertFalse(rp.path_matches("Dockerfile.md/x", "Dockerfile"))
+
+    def test_auth_globs_skip_author(self):
+        p, _ = policy()
+        auth = p["categories"]["auth"]["paths"]
+        self.assertTrue(any(rp.path_matches("src/lib/auth.ts", g) for g in auth))
+        self.assertTrue(any(rp.path_matches("src/hooks/useAuth.ts", g) for g in auth))
+        self.assertFalse(any(rp.path_matches("docs/authors.md", g) for g in auth))
+
+
+class FloorTest(FactoryTestCase):
+    def test_docs_only_change_is_low(self):
+        p, _ = policy()
+        r = rp.floor(diff_for("docs/guide.md", ["Some words."]), p)
+        self.assertEqual((r["floor"], r["prior"], r["low_eligible"]), ("low", "low", True))
+
+    def test_ordinary_code_change_gets_medium_prior_but_low_floor(self):
+        p, _ = policy()
+        r = rp.floor(diff_for("src/components/Button.tsx", ["export const x = 1;"]), p)
+        self.assertEqual((r["floor"], r["prior"]), ("low", "medium"))
+
+    def test_protected_path_sets_high_floor(self):
+        p, _ = policy()
+        r = rp.floor(diff_for("supabase/migrations/20261202_add.sql", ["ALTER TABLE plans ADD COLUMN x int;"]), p)
+        self.assertEqual(r["floor"], "high")
+        self.assertIn("data-integrity", [c["id"] for c in r["categories"]])
+
+    def test_destructive_sql_is_critical(self):
+        p, _ = policy()
+        r = rp.floor(diff_for("db/cleanup.sql", ["DROP TABLE users;"]), p)
+        self.assertEqual(r["floor"], "critical")
+
+    def test_content_pattern_catches_auth_outside_auth_folders(self):
+        p, _ = policy()
+        r = rp.floor(diff_for("src/app/page.tsx", ["const { userId } = auth(); await verifyToken(t)"]), p)
+        self.assertEqual(r["floor"], "high")
+        ev = r["categories"][0]["evidence"][0]
+        self.assertEqual((ev["file"], ev["line"]), ("src/app/page.tsx", 1))
+
+    def test_secret_is_critical_and_not_copied_into_evidence(self):
+        p, _ = policy()
+        key = "AKIA" + "ABCDEFGHIJKLMNOP"
+        r = rp.floor(diff_for("src/config.ts", [f"const k = '{key}'"]), p)
+        self.assertEqual(r["floor"], "critical")
+        self.assertNotIn(key, json.dumps(r))
+
+    def test_removed_lines_do_not_trigger_content_patterns(self):
+        p, _ = policy()
+        text = "\n".join(["diff --git a/src/a.ts b/src/a.ts", "--- a/src/a.ts", "+++ b/src/a.ts",
+                          "@@ -1,1 +1,1 @@", "-DROP TABLE users;", "+// gone"]) + "\n"
+        self.assertEqual(rp.floor(text, p)["floor"], "low")
+
+    def test_rename_counts_both_paths(self):
+        p, _ = policy()
+        text = "\n".join(["diff --git a/src/auth/login.ts b/src/util/x.ts", "similarity index 100%",
+                          "rename from src/auth/login.ts", "rename to src/util/x.ts"]) + "\n"
+        self.assertEqual(rp.floor(text, p)["floor"], "high")
+
+    def test_large_low_eligible_change_is_medium_prior(self):
+        p, _ = policy()
+        r = rp.floor(diff_for("docs/big.md", ["x"] * (rp.LARGE_LINES + 1)), p)
+        self.assertEqual((r["floor"], r["prior"]), ("low", "medium"))
+
+    def test_agent_instructions_are_governance(self):
+        p, _ = policy()
+        r = rp.floor(diff_for("AGENTS.md", ["- new rule"]), p)
+        self.assertEqual(r["floor"], "high")
+        self.assertIn("agent-governance", [c["id"] for c in r["categories"]])
+
+
+class RepoPolicyTest(FactoryTestCase):
+    def test_repo_policy_can_add_a_category_and_raise_a_floor(self):
+        repo = {"categories": {
+            "orders": {"floor": "critical", "paths": ["**/orders/**"], "patterns": ["\\bplace_order\\b"]},
+            "payments": {"floor": "critical"}}}
+        p, warnings = policy(repo)
+        self.assertEqual(warnings, [])
+        self.assertEqual(rp.floor(diff_for("app/orders/send.py", ["x = 1"]), p)["floor"], "critical")
+        self.assertEqual(p["categories"]["payments"]["floor"], "critical")
+
+    def test_repo_policy_cannot_lower_a_global_floor(self):
+        p, warnings = policy({"categories": {"auth": {"floor": "low"}}})
+        self.assertEqual(p["categories"]["auth"]["floor"], "high")
+        self.assertEqual(len(warnings), 1)
+        self.assertEqual(rp.floor(diff_for("src/auth/session.ts", ["x"]), p)["floor"], "high")
+
+    def test_low_eligible_cannot_override_a_floor(self):
+        p, _ = policy({"low_eligible": ["src/**"]})
+        self.assertEqual(rp.floor(diff_for("src/auth/x.ts", ["y"]), p)["floor"], "high")
+
+    def test_unknown_keys_are_rejected(self):
+        with self.assertRaises(AFError):
+            rp.parse_policy(json.dumps({"categoriez": {}}), "repo")
+        with self.assertRaises(AFError):
+            rp.parse_policy(json.dumps({"categories": {"auth": {"flor": "low"}}}), "repo")
+
+    def test_new_repo_category_needs_a_floor(self):
+        with self.assertRaises(AFError):
+            policy({"categories": {"orders": {"paths": ["**/orders/**"]}}})
+
+
+class ReviewFloorCliTest(FactoryTestCase):
+    def git(self, root, *args):
+        subprocess.run(["git", "-C", str(root), "-c", "user.name=t", "-c", "user.email=t@t", *args],
+                       check=True, capture_output=True)
+
+    def test_diff_from_stdin_as_json(self):
+        root = self.make_repo()
+        r = subprocess.run(
+            [__import__("sys").executable, str(__import__("helpers").BIN), "review", "floor", "--diff", "-",
+             "--json", "--no-repo-policy"],
+            input=diff_for("supabase/migrations/1.sql", ["create table t (id int);"]), cwd=root,
+            env=self.env(), capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(json.loads(r.stdout)["floor"], "high")
+
+    def test_local_change_cannot_lower_its_own_policy(self):
+        root = self.make_repo()
+        (root / ".agents").mkdir()
+        (root / ".agents" / "review-policy.json").write_text(json.dumps(
+            {"categories": {"orders": {"floor": "critical", "paths": ["**/orders/**"]}}}))
+        (root / "README.md").write_text("x\n")
+        self.git(root, "add", "-A")
+        self.git(root, "commit", "-qm", "base")
+        self.git(root, "branch", "base")
+        (root / ".agents" / "review-policy.json").write_text(json.dumps({"categories": {}}))
+        (root / "orders").mkdir()
+        (root / "orders" / "send.py").write_text("place = 1\n")
+        self.git(root, "add", "-A")
+        self.git(root, "commit", "-qm", "head")
+        out = json.loads(self.cli("review", "floor", "--base", "base", "--json", cwd=root).stdout)
+        self.assertEqual(out["floor"], "critical")
+        self.assertEqual(out["policy"]["repo_policy"], "base:.agents/review-policy.json")
+        self.assertIn("review-policy", [c["id"] for c in out["categories"]])
+
+    def test_needs_exactly_one_source(self):
+        root = self.make_repo()
+        r = self.cli("review", "floor", cwd=root, check=False)
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("exactly one", r.stderr)
+
+    def test_text_output_names_categories(self):
+        r = review.format_floor(review.floor_report(diff_for("src/auth/a.ts", ["x"])))
+        self.assertIn("floor: high", r)
+        self.assertIn("auth", r)
