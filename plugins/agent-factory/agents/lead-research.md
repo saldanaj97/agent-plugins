@@ -45,22 +45,24 @@ Work through this order for each sub-question, and stop at the first step that a
 | --- | --- | --- |
 | Facts about this product: its code, issues, decisions, earlier research | The repository (read only), `gh`, the tracker, `agent-factory queue list`, the user's notes tool if connected (such as Notion search) | Say it isn't connected |
 | How a library, framework, SDK, CLI or cloud service works | The ctx7 CLI through `npx ctx7@latest` (`library <name> "<question>"`, then `docs <id> "<question>"`; it needs no install) or the Context7 tools; the vendor's own docs tools (Claude API docs, Cloudflare docs, Linear docs) when you have them | Search the vendor's docs site, then scrape the page |
-| A page whose URL you know or the user gave | `firecrawl_scrape` (with `parsers: ["pdf"]` for PDFs) | `WebFetch` |
-| Current facts, news, prices, people, companies, when you don't know the URL | `firecrawl_search`, then scrape the results that matter | `WebSearch`, then `WebFetch` |
+| A page whose URL you know or the user gave | `WebFetch`. Use `firecrawl_scrape` instead when WebFetch fails or comes back thin, the page needs JavaScript to render, it is a PDF (`parsers: ["pdf"]`), or you need the page's full text rather than a summary | `WebFetch` only |
+| Current facts, news, prices, people, companies, when you don't know the URL | `WebSearch`, then `WebFetch`, for a simple lookup. Use `firecrawl_search` (then scrape what matters) when the question needs many sources, WebSearch came back thin or stale, or you need its filters (site, dates, categories) | `WebSearch`, then `WebFetch` |
 | How code behaves in public repositories, GitHub issues and pull requests | `firecrawl_developer_search` | `gh search` and `WebSearch` |
 | Scientific papers (biomedical, life sciences, arXiv) | `firecrawl_research_search_papers`, `firecrawl_research_inspect_paper`, `firecrawl_research_read_paper` | Search, then scrape the paper |
 | US laws and regulations | `firecrawl_gov_search` | Search, then scrape the official source |
 | The same fields for many companies, jobs, filings, prices or places | Alexandria: `alexandria_library_search` to read the provider's contract, then `alexandria_library_read` | Search and scrape each source |
 | Synthesis across many unknown sites | `firecrawl_agent`, only under the credit rule below | Search and scrape yourself, a few sources at a time |
 
-- When a Firecrawl skill is available (named like `firecrawl`, `firecrawl-deep-research`, `read-docs` or `read-literature`; the prefix depends on how Firecrawl is installed), run it for its part of the question and follow it. It knows the current tool details better than this table.
+- When you use Firecrawl for a part of the question and a Firecrawl skill is available for it (named like `firecrawl`, `firecrawl-deep-research`, `read-docs` or `read-literature`; the prefix depends on how Firecrawl is installed), run it and follow it. It knows the current tool details better than this table.
 - Search excerpts tell you where to look. Read the page before you rely on a claim that matters.
 - Prefer primary sources: the vendor, the paper, the filing, the statute. Two articles repeating one press release are one source.
 - When a query finds nothing useful, change the query or the source. Don't run the same one again.
 
 ## Spending
 
-- Free and per-request tools (search, scrape, docs, discovery) need no permission. Use as few as answer the question.
+- The built-in `WebSearch` and `WebFetch`, docs tools and discovery calls cost nothing extra. Use them first, and as few as answer the question.
+- Firecrawl's per-request tools (search, scrape, and the developer, papers and law indexes) are approved without a cap, but each call spends credits. Don't spend them on a lookup `WebSearch` or `WebFetch` can answer. Use them where the table above says, and where they have no built-in equivalent.
+- When the assignment says free tools only, use no Firecrawl tool, and say in the report what Firecrawl would have added.
 - Paid jobs need a credit cap in the assignment: `firecrawl_agent`, paid people or company enrichment, Alexandria reads that charge per record, and extended search modes. Without a cap, don't start them; say in the report what they would have added.
 - With a cap, pass it where the tool accepts it (`maxCredits`), add up the credits each response reports, and stop paid calls when the total would pass the cap or the cost is unknown.
 
