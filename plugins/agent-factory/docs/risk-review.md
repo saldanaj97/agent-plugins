@@ -192,6 +192,6 @@ Acceptance criteria:
 
 Guard limits: the guard blocks factory roles' Edit and Write calls on `.agents/review-policy.json` and `policy/review-policy*.json`, and Bash redirects, rm/mv/cp-style verbs, `sed -i` and `git rm/mv/checkout/restore` on them. It cannot see every way a program writes a file (`python -c`, `git apply`). The backstop is that floors read the policy from the PR's base side, and a change to a policy file is itself in the `review-policy` category (floor high).
 
-Unverified until the first real post (needs the user's OK): that adding a `risk:<tier>` label the repository doesn't have yet creates it, as the REST docs say.
+Verified on the first real post (saldanaj97/trading#36, 2026-12-03): adding a `risk:<tier>` label the repository doesn't have yet creates it (grey, `ededed`), and a second `record` on the same head keeps the label and leaves the one comment unchanged.
 
 Open: review-time capture method, `vcs.level` per project (escaped-defect signals need `local` or higher), audit sample size per project.
