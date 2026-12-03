@@ -252,6 +252,60 @@ class LessonFilesTest(GuardTestCase):
         self.assertAllowed(self.call("worker-implementer", "Read", {"file_path": str(self.lessons_dir() / "l-1.md")}))
 
 
+class ReviewPolicyFilesTest(GuardTestCase):
+    def setUp(self):
+        super().setUp()
+        self.repo = self.make_repo()
+        (self.repo / ".agents").mkdir()
+        (self.repo / ".agents" / "review-policy.json").write_text("{}")
+        (self.repo / ".agents" / "notes.md").write_text("x")
+        self.plugin_policy = self.tmp / "plugins" / "agent-factory" / "policy"
+        self.plugin_policy.mkdir(parents=True)
+        (self.plugin_policy / "review-policy.default.json").write_text("{}")
+
+    def test_edit_write_policy_files_blocked_for_every_role(self):
+        files = (self.repo / ".agents" / "review-policy.json", self.plugin_policy / "review-policy.default.json",
+                 self.plugin_policy / "review-policy.strict.json", self.tmp / "other" / ".agents" / "review-policy.json")
+        for role in ROLES:
+            for f in files:
+                for tool in ("Edit", "Write", "MultiEdit"):
+                    with self.subTest(role=role, f=str(f), tool=tool):
+                        self.assertBlocked(self.call(role, tool, {"file_path": str(f)}, cwd=self.repo))
+
+    def test_relative_and_symlinked_paths_blocked(self):
+        self.assertBlocked(self.call("worker-implementer", "Edit", {"file_path": ".agents/review-policy.json"},
+                                     cwd=self.repo))
+        link = self.tmp / "innocent.json"
+        link.symlink_to(self.repo / ".agents" / "review-policy.json")
+        self.assertBlocked(self.call("worker-implementer", "Write", {"file_path": str(link)}))
+
+    def test_bash_writes_to_policy_blocked(self):
+        cmds = (
+            "echo '{}' > .agents/review-policy.json", "rm .agents/review-policy.json", "rm -rf .agents",
+            "mv .agents/review-policy.json /tmp/x", "cp /tmp/x .agents/review-policy.json",
+            "sed -i '' s/high/low/ .agents/review-policy.json", "cd .agents && rm review-policy.json",
+            "git rm .agents/review-policy.json", "git checkout main -- .agents/review-policy.json",
+            "git restore .agents/review-policy.json", f"git -C {self.repo} rm .agents/review-policy.json",
+            f"tee {self.plugin_policy}/review-policy.default.json < /tmp/x", f"rm -rf {self.plugin_policy}",
+        )
+        for cmd in cmds:
+            with self.subTest(cmd=cmd):
+                self.assertBlocked(self.bash("lead-eng", cmd, cwd=self.repo))
+
+    def test_reading_policy_and_other_agents_files_allowed(self):
+        for cmd in ("cat .agents/review-policy.json", "git diff -- .agents/review-policy.json",
+                    "agent-factory review floor --base main", "git checkout main", "rm .agents/notes.md",
+                    "echo x > .agents/notes.md", f"cat {self.plugin_policy}/review-policy.default.json"):
+            with self.subTest(cmd=cmd):
+                self.assertAllowed(self.bash("worker-implementer", cmd, cwd=self.repo))
+        self.assertAllowed(self.call("worker-implementer", "Edit", {"file_path": str(self.repo / ".agents" / "notes.md")}))
+        self.assertAllowed(self.call("worker-implementer", "Edit", {"file_path": str(self.repo / "policy" / "README.md")}))
+
+    def test_main_session_may_edit_policy(self):
+        self.assertAllowed(self.call(None, "Edit", {"file_path": str(self.repo / ".agents" / "review-policy.json")}))
+        self.assertAllowed(self.bash(None, "rm .agents/review-policy.json", cwd=self.repo))
+
+
 class MarkerTest(GuardTestCase):
     def test_comments_without_marker_blocked(self):
         cmds = (

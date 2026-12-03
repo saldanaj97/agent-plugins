@@ -12,6 +12,11 @@ Every factory role:
 - may not change a project's version control learning settings (vcs.level, vcs.third_party),
   through the CLI or by editing project.json: opting in is the user's decision,
 - may not edit, write, remove or move lesson files (the brain changes them through the CLI),
+- may not edit, write, remove or move review policy files (a repo's .agents/review-policy.json, the
+  plugin's policy/review-policy*.json): only the user changes policy. Bash checks cover redirects,
+  rm/mv/cp-style verbs, sed -i and git rm/mv/checkout/restore, not every way a program can write a
+  file; the backstop is that review floors read the policy from the PR's base side and a change to
+  a policy file is itself in the high-floor review-policy category,
 - must end any GitHub comment, review or reply it posts with the marker line.
 Only lead-eng may git push or open a pull request.
 """
@@ -116,6 +121,45 @@ class Lessons:
         return False
 
 
+# ---------- review policy paths ----------
+
+POLICY_GLOB = re.compile(r"^review-policy[^/]*\.json$", re.IGNORECASE)
+
+
+def _abs(path, cwd):
+    home = os.path.expanduser("~")
+    for var in ("${HOME}", "$HOME"):
+        path = path.replace(var, home)
+    path = os.path.expanduser(path)
+    if not os.path.isabs(path):
+        path = os.path.join(cwd or os.getcwd(), path)
+    return os.path.normpath(path)
+
+
+def policy_protected(path, cwd):
+    """True for .agents/review-policy.json, policy/review-policy*.json, or the .agents or policy folder
+    holding one (moving or removing the folder removes the file)."""
+    if not path:
+        return False
+    full = _abs(path, cwd)
+    cands = {full}
+    try:
+        cands.add(os.path.realpath(full))
+    except Exception:
+        pass
+    for cand in cands:
+        name, parent = os.path.basename(cand), os.path.basename(os.path.dirname(cand))
+        if parent == ".agents" and name == "review-policy.json":
+            return True
+        if parent == "policy" and POLICY_GLOB.match(name):
+            return True
+        if name == ".agents" and os.path.exists(os.path.join(cand, "review-policy.json")):
+            return True
+        if name == "policy" and os.path.isdir(cand) and any(POLICY_GLOB.match(n) for n in os.listdir(cand)):
+            return True
+    return False
+
+
 # ---------- Bash parsing ----------
 
 def segments(command):
@@ -130,7 +174,14 @@ ERASE_VERBS = {"rm", "rmdir", "unlink", "shred", "mv", "touch", "truncate", "ln"
 COPY_VERBS = {"cp", "rsync", "install", "ditto"}
 
 
-def bash_touches_lessons(command, cwd, lessons):
+GIT_WRITE_SUBS = {"rm", "mv", "checkout", "restore"}
+
+
+def bash_writes(command, cwd, protected, expand, git_writes=False):
+    """True when the command may write, move or remove a path protected(path, cwd) accepts.
+
+    expand(path, cwd) resolves cd targets. git_writes also checks git rm/mv/checkout/restore paths,
+    for protected files that live in a repository."""
     command = command.replace(">|", ">")  # clobber redirect; SEP would split it at the pipe
     cur = cwd
     for seg in segments(command):
@@ -138,21 +189,36 @@ def bash_touches_lessons(command, cwd, lessons):
         if not words:
             continue
         if words[0] == "cd" and len(words) > 1:
-            cur = lessons.expand(words[1], cur)
+            cur = expand(words[1], cur)
             continue
         # Redirection targets: > file, >> file, >file.
         for target in re.findall(r"(?<![0-9&<-])>>?\s*(['\"]?[^\s;|&'\"]+)", seg):
-            if lessons.protected(target.strip("\"'"), cur):
+            if protected(target.strip("\"'"), cur):
                 return True
         names = {os.path.basename(w) for w in words}
         paths = [w for w in words[1:] if not w.startswith("-")]
         inplace = re.search(r"\b(sed|perl|gsed)\s+(-\w*i|--in-place)", seg) or "-delete" in words
         if names & ERASE_VERBS or inplace or ("find" in names and re.search(r"-exec\s+(rm|mv)\b", seg)):
-            if any(lessons.protected(p, cur) for p in paths):
+            if any(protected(p, cur) for p in paths):
                 return True
-        if names & COPY_VERBS and paths and lessons.protected(paths[-1], cur):
+        if names & COPY_VERBS and paths and protected(paths[-1], cur):
             return True
+        if git_writes and "git" in names:
+            m = re.search(r"\bgit\b(?:\s+-C\s+(\S+))?(?:\s+(?:-c\s+\S+|--[\w-]+(?:=\S+)?))*\s+(\w+)\b(.*)", seg)
+            if m and m.group(2) in GIT_WRITE_SUBS:
+                where = expand(m.group(1).strip("\"'"), cur) if m.group(1) else cur
+                rest = [t for t in tokens(m.group(3)) if not t.startswith("-")]
+                if any(protected(t, where) for t in rest):
+                    return True
     return False
+
+
+def bash_touches_lessons(command, cwd, lessons):
+    return bash_writes(command, cwd, lessons.protected, lessons.expand)
+
+
+def bash_touches_policy(command, cwd):
+    return bash_writes(command, cwd, policy_protected, _abs, git_writes=True)
 
 
 # ---------- quoted text in commands that only print, search or record it ----------
@@ -370,6 +436,8 @@ def check_bash(role, command, cwd, lessons):
             block("turning version control learning on or off is the user's decision; ask the main session.")
     if bash_touches_lessons(command, cwd, lessons):
         block(lesson_reason(role))
+    if bash_touches_policy(command, cwd):
+        block(POLICY_REASON)
     # Merge, push and PR checks skip quoted text that only gets printed, searched or recorded.
     # The lesson, CLI and marker checks above and below need the quoted paths and bodies.
     runnable = mask_quoted_text(command)
@@ -388,6 +456,9 @@ def check_bash(role, command, cwd, lessons):
             "this posts to GitHub as the user without the marker line %s. Add it as the last line "
             "of the comment so the factory knows the comment is its own, then run the command again." % MARKER
         )
+
+
+POLICY_REASON = "review policy files are the user's to change; describe the change you want and ask the main session."
 
 
 def lesson_reason(role):
@@ -413,6 +484,8 @@ def main():
         path = tool_input.get("file_path") or tool_input.get("notebook_path")
         if isinstance(path, str) and lessons.protected(path, cwd):
             block(lesson_reason(role))
+        if isinstance(path, str) and policy_protected(path, cwd):
+            block(POLICY_REASON)
         if isinstance(path, str) and os.path.basename(path) == "project.json" and lessons.is_data_path(path, cwd):
             block("project settings, such as version control learning, are the user's decision; ask the main session.")
 
