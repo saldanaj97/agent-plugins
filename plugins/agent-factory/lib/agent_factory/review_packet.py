@@ -277,7 +277,7 @@ def _evidence(c):
     for e in c.get("evidence") or []:
         loc = clean(e.get("file"), 200) + (f":{e['line']}" if e.get("line") else "")
         if e.get("match") == "path":
-            parts.append(f"{loc} (path {clean(e.get('pattern'), 100)})")
+            parts.append(f"{loc} (path `{clean(e.get('pattern'), 100)}`)")  # clean() drops backticks
         else:
             parts.append(f"{loc} ({e.get('match')} #{e.get('pattern_index')})")
     more = (c.get("evidence_count") or 0) - len(c.get("evidence") or [])

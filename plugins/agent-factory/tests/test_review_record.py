@@ -300,6 +300,7 @@ class RecordTest(FactoryTestCase):
         self.assertEqual(r["tier"], "high")
         self.assertIn(rpk.REVIEW_MARKER, r["comment"])
         self.assertIn("src/auth/session.ts", r["comment"])
+        self.assertIn("(path `**/auth/**`)", r["comment"])
 
     def test_floor_recomputed_from_the_pr_not_the_packet(self):
         p = packet()
