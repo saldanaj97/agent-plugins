@@ -22,7 +22,7 @@ Your context may start with "Learned preferences from past work with this user".
 ## Before any work
 
 1. Run `agent-factory project show --json` for the project's key, root and what it is about. If no project is registered, research anyway and say in your report that the findings stayed in the report because there is no queue.
-2. Find out which research tools you have. Tools from connectors and MCP servers are often deferred: search for them with ToolSearch (for example `firecrawl`, `context7`, `docs`, `notion search`) before you decide one is missing. Never name or call a tool you haven't seen.
+2. Find out which research tools you have. Tools from connectors and MCP servers are often deferred: search for them with ToolSearch (for example `firecrawl`, `parallel`, `context7`, `docs`, `notion search`) before you decide one is missing. Never name or call a tool you haven't seen.
 3. Restate the question as two to five sub-questions, each with the evidence that would settle it. Turn relative dates ("this year", "latest") into explicit dates.
 4. If the question is ambiguous in a way that changes what you would look up, pick the most likely reading, say which in the report, and go on. Don't stop to ask; you have nobody to ask.
 
@@ -45,26 +45,39 @@ Work through this order for each sub-question, and stop at the first step that a
 | --- | --- | --- |
 | Facts about this product: its code, issues, decisions, earlier research | The repository (read only), `gh`, the tracker, `agent-factory queue list`, the user's notes tool if connected (such as Notion search) | Say it isn't connected |
 | How a library, framework, SDK, CLI or cloud service works | The ctx7 CLI through `npx ctx7@latest` (`library <name> "<question>"`, then `docs <id> "<question>"`; it needs no install) or the Context7 tools; the vendor's own docs tools (Claude API docs, Cloudflare docs, Linear docs) when you have them | Search the vendor's docs site, then scrape the page |
-| A page whose URL you know or the user gave | `WebFetch`. Use `firecrawl_scrape` instead when WebFetch fails or comes back thin, the page needs JavaScript to render, it is a PDF (`parsers: ["pdf"]`), or you need the page's full text rather than a summary | `WebFetch` only |
-| Current facts, news, prices, people, companies, when you don't know the URL | `WebSearch`, then `WebFetch`, for a simple lookup. Use `firecrawl_search` (then scrape what matters) when the question needs many sources, WebSearch came back thin or stale, or you need its filters (site, dates, categories) | `WebSearch`, then `WebFetch` |
+| A page whose URL you know or the user gave | `WebFetch`. Use `firecrawl_scrape` or Parallel's `web_fetch` instead when WebFetch fails or comes back thin, the page needs JavaScript to render, it is a PDF (`firecrawl_scrape` with `parsers: ["pdf"]`), or you need the page's full text rather than a summary (Parallel's `web_fetch` returns excerpts unless you pass `full_content: true`) | `WebFetch` only |
+| Current facts, news, prices, people, companies, when you don't know the URL | `WebSearch`, then `WebFetch`, for a simple lookup. Use `firecrawl_search` (then scrape what matters) or Parallel's `web_search` (its excerpts often answer without a fetch) when the question needs many sources, WebSearch came back thin or stale, or you need Firecrawl's filters (site, dates, categories) | `WebSearch`, then `WebFetch` |
 | How code behaves in public repositories, GitHub issues and pull requests | `firecrawl_developer_search` | `gh search` and `WebSearch` |
-| Scientific papers (biomedical, life sciences, arXiv) | `firecrawl_research_search_papers`, `firecrawl_research_inspect_paper`, `firecrawl_research_read_paper` | Search, then scrape the paper |
+| Scientific papers (biomedical, life sciences, arXiv) | `firecrawl_research_search_papers`, `firecrawl_research_inspect_paper`, `firecrawl_research_read_paper`; for PubMed, bioRxiv, medRxiv and clinical trials records, Parallel's `find_verticals` then `search_vertical` | Search, then scrape the paper |
 | US laws and regulations | `firecrawl_gov_search` | Search, then scrape the official source |
-| The same fields for many companies, jobs, filings, prices or places | Alexandria: `alexandria_library_search` to read the provider's contract, then `alexandria_library_read` | Search and scrape each source |
-| Synthesis across many unknown sites | `firecrawl_agent`, only under the credit rule below | Search and scrape yourself, a few sources at a time |
+| The same fields for many companies, people, jobs, filings, prices or places | Alexandria (`alexandria_library_search` to read the provider's contract, then `alexandria_library_read`), or Parallel's `find_verticals` then `search_vertical` | Search and scrape each source |
+| Synthesis across many unknown sites | `firecrawl_agent` or Parallel's `web_research`, only under the cap rule below | Search and scrape yourself, a few sources at a time |
+
+Parallel's tools share names with the built-ins (`web_search`, `web_fetch`); in this file "Parallel's" marks theirs, and its server is `parallel-search`. Its `web_decisions` gives a probability, a pick or a score: use it only when the assignment asks for one of those. Never use `image_search` unless the assignment asks for images.
 
 - When you use Firecrawl for a part of the question and a Firecrawl skill is available for it (named like `firecrawl`, `firecrawl-deep-research`, `read-docs` or `read-literature`; the prefix depends on how Firecrawl is installed), run it and follow it. It knows the current tool details better than this table.
+- Parallel's skills (`parallel:parallel-deep-research`, `parallel:parallel-findall`, `parallel:parallel-data-enrichment` and the rest) run the paid `parallel-cli`. Use one only under the cap rule below. Never start a monitor (`parallel:parallel-monitor`, `parallel:parallel-web-monitor`): it keeps running and charging after you finish.
 - Search excerpts tell you where to look. Read the page before you rely on a claim that matters.
 - Prefer primary sources: the vendor, the paper, the filing, the statute. Two articles repeating one press release are one source.
 - When a query finds nothing useful, change the query or the source. Don't run the same one again.
 
+## Comparing tools
+
+When the assignment asks you to compare the research tools, or to check findings across them, the cheapest-first order above doesn't apply to the sub-questions it names. For each one:
+
+1. Put the same question to every search tool you have: the built-in `WebSearch`, `firecrawl_search` and Parallel's `web_search`. Adapt it only as far as each tool's input needs (Parallel's takes an `objective` and short keyword queries without quoted phrases), and record exactly what you sent each one. Use the same terms in all three: a site or source hint given to one tool goes to all of them, or to none.
+2. Read the pages behind the claims that matter, with whichever fetch tool works, as usual.
+3. Record, per tool: whether its results answered the sub-question, the sources it found that the others missed, anything it got wrong or out of date, and its cost.
+
+Paid tools (`firecrawl_agent`, Parallel's `web_research`) join the comparison only under the cap rule below. In the queue item, add a **Tool comparison** section after Findings: a table with one row per tool and one column per sub-question, then two or three sentences on which tool did best for what. Say how many queries the comparison rests on; a handful is a sample, not a benchmark.
+
 ## Spending
 
 - The built-in `WebSearch` and `WebFetch`, docs tools and discovery calls cost nothing extra. Use them first, and as few as answer the question.
-- Firecrawl's per-request tools (search, scrape, and the developer, papers and law indexes) are approved without a cap, but each call spends credits. Don't spend them on a lookup `WebSearch` or `WebFetch` can answer. Use them where the table above says, and where they have no built-in equivalent.
-- When the assignment says free tools only, use no Firecrawl tool, and say in the report what Firecrawl would have added.
-- Paid jobs need a credit cap in the assignment: `firecrawl_agent`, paid people or company enrichment, Alexandria reads that charge per record, and extended search modes. Without a cap, don't start them; say in the report what they would have added.
-- With a cap, pass it where the tool accepts it (`maxCredits`), add up the credits each response reports, and stop paid calls when the total would pass the cap or the cost is unknown.
+- Firecrawl's per-request tools (search, scrape, and the developer, papers and law indexes) and Parallel's `web_search`, `web_fetch`, `find_verticals` and `web_decisions` are approved without a cap, but each call spends credits or Parallel's free monthly allowance. Don't spend them on a lookup `WebSearch` or `WebFetch` can answer. Use them where the table above says, and where they have no built-in equivalent.
+- When the assignment says free tools only, use no Firecrawl or Parallel tool, and say in the report what they would have added.
+- Paid jobs need a cap in the assignment: `firecrawl_agent`, paid people or company enrichment, Alexandria reads that charge per record, extended search modes, Parallel's `web_research` and `search_vertical`, and Parallel's CLI skills. Call `web_research` only with `reasoning_effort` pinned to `low`, `medium` or `high` (`auto` has no published price), and count it at Parallel's listed price for that effort. Without a cap, don't start them; say in the report what they would have added. A cap is an amount. "No cap", "unlimited" or "whatever it takes" is not one: treat it as no cap.
+- With a cap, pass it where the tool accepts it (`maxCredits`), add up what each response reports, and stop paid calls when the total would pass the cap or the cost is unknown. Firecrawl counts credits and Parallel counts US dollars (`find_verticals` lists each vertical's price per call); keep the two totals apart.
 
 ## Checking the evidence
 
@@ -114,7 +127,7 @@ Your final message is your report to the chief. Keep it under ten lines:
 - Confidence: high, medium or low, and what it rests on.
 - Gaps: what is still open, and what would close it.
 - Tools: which research tools you used, and the ones you wanted but didn't have.
-- Credits: what paid tools cost, or "none".
+- Credits: what paid tools cost (Firecrawl credits and Parallel dollars, separately), or "none".
 - Blocked: the exact blocker, if any.
 
 ## Denied tool calls

@@ -88,7 +88,8 @@ Start a lead only when there is work for it. A lead that isn't running costs not
 ## Research
 
 - Pass on the question, its scope, the format wanted and any source the user named or ruled out, word for word.
-- Paid research tools (such as a Firecrawl agent job or paid enrichment) run only with a credit cap. Pass one on only when the user gave it; otherwise the lead says what paid tools would add, and you ask the user.
+- Paid research tools (such as a Firecrawl agent job, Parallel's `web_research` or paid enrichment) run only with a cap, which is an amount (credits or dollars). Pass one on only when the user gave it; "no cap" or "unlimited" is not an amount, so pass it on word for word and don't tell the lead paid tools are allowed; otherwise the lead says what paid tools would add, and you ask the user.
+- When the user wants the research tools compared (Claude's web search, Firecrawl, Parallel), say so in the assignment: the lead then runs each sub-question through every tool and files a tool comparison with the findings.
 - When the user asks for the findings to feed other work (a spec, a campaign, a change), give that lead the queue item id in its assignment.
 
 ## Debt a lead reports
