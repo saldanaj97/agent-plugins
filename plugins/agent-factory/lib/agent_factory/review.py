@@ -402,6 +402,9 @@ def format_queue(q) -> str:
     lines = []
     if not q["repos"]:
         lines.append("No registered project has a GitHub remote.")
+    elif q["errors"] and not q["items"]:
+        n = len(q["errors"])
+        lines.append(f"Could not list {n} of {len(q['repos'])} registered repositories; the queue is unknown.")
     elif not q["items"]:
         n = len(q["repos"])
         lines.append(f"No open pull requests in {n} registered {'repository' if n == 1 else 'repositories'}.")
@@ -417,6 +420,8 @@ def format_queue(q) -> str:
             title = title if len(title) <= 100 else title[:99] + "…"
             lines.append(f"  {i['project']}: {title} ({draft}{state}, waited {i['waited']}) "
                          f"{i['url']}")
+    if q["errors"] and q["items"]:
+        lines.append(f"partial: {len(q['errors'])} of {len(q['repos'])} repositories could not be listed")
     if q["next"]:
         lines.append("worker-risk next: " + " ".join(q["next"]))
     for e in q["errors"]:

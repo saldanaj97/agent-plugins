@@ -56,3 +56,25 @@ class ChiefRiskReviewTest(FactoryTestCase):
         self.assertIn("in `agent-factory review queue` order", text)
         self.assertIn("agent-factory:worker-risk", text)
         self.assertIn("agent-factory review record --packet <path> --pr <url>", text)
+
+
+from test_guard import GuardTestCase  # noqa: E402
+
+
+class WorkerRiskGuardTest(GuardTestCase):
+    """The commands worker-risk.md prescribes pass the guard, even when the packet text names risky commands."""
+
+    def heredoc(self, objective):
+        return ("cat > \"$TMPDIR/risk-o-r-12.json\" <<'EOF'\n"
+                '{"intent": {"objective": "%s"}}\nEOF' % objective)
+
+    def test_packet_heredoc_passes(self):
+        self.assertAllowed(self.bash("worker-risk", self.heredoc("Stop agents from merging or force pushing.")))
+
+    def test_spelled_out_merge_command_is_blocked(self):
+        # Why worker-risk.md says to describe such commands in words: the guard reads heredoc bodies too.
+        self.assertBlocked(self.bash("worker-risk", self.heredoc("Stop agents from running gh pr merge.")))
+
+    def test_dry_run_passes(self):
+        cmd = 'agent-factory review record --dry-run --packet "$TMPDIR/risk-o-r-12.json" --pr https://github.com/o/r/pull/12'
+        self.assertAllowed(self.bash("worker-risk", cmd))

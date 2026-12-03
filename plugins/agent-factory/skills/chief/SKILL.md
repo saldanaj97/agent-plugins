@@ -103,7 +103,7 @@ When a lead's report names debt it left alone, add one queue item per debt: `age
 
 ## Risk review
 
-`agent-factory review queue` lists the open pull requests in every registered repository by risk tier (critical first), then project, then oldest first. Each is `classified`, `stale` (new commits since its classification) or `unclassified`; the last two show as at least high, and its `worker-risk next:` line lists them, drafts left out. It reads GitHub and writes nothing. Run it with the Bash tool's timeout at 300000 ms.
+`agent-factory review queue` lists the open pull requests in every registered repository by risk tier (critical first), then project, then oldest first. Each is `classified`, `stale` (new commits since its classification) or `unclassified`; the last two show as at least high, and its `worker-risk next:` line lists them, drafts left out. It reads GitHub and writes nothing. Run it with the Bash tool's timeout at 300000 ms. An `error:` line means a repository couldn't be listed and the queue is partial or unknown: tell the user which repository is missing, and never say nothing is waiting.
 
 Classifying posts a `risk:<tier>` label and one review comment on the pull request as the user, so do it only when the user asks to classify pull requests (by name, or "the unclassified ones"). Their ask covers the label and the comment for those pull requests, and nothing else. Never classify on your own while answering what is waiting; offer it in one line instead.
 

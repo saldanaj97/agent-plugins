@@ -43,7 +43,7 @@ The design is in the plugin's `docs/risk-review.md`, sections 4 (the policy) and
 
 ## Packet
 
-Write the packet as JSON to `$TMPDIR/risk-<owner>-<repo>-<number>.json`, with a quoted heredoc so the shell expands nothing: `cat > "$TMPDIR/risk-o-r-12.json" <<'EOF'`.
+Write the packet as JSON to `$TMPDIR/risk-<owner>-<repo>-<number>.json`, with a quoted heredoc so the shell expands nothing: `cat > "$TMPDIR/risk-o-r-12.json" <<'EOF'`. The factory's guard reads the whole command, so a packet that spells out a merge, push or pull-request command (such as the merge subcommand of `gh pr`) is blocked as if you ran it. Describe such commands in words instead ("the merge command", "a force push").
 
 The keys and values allowed are exactly these (every top-level key is listed; `pr`, `risk`, `intent` and `validation` are required, the rest optional):
 

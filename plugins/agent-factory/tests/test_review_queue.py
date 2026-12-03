@@ -141,7 +141,16 @@ class ReviewQueueTest(FactoryTestCase):
         q = review.queue(gh=gh, now=NOW)
         self.assertEqual([i["repo"] for i in q["items"]], ["o/beta"])
         self.assertEqual([e["repo"] for e in q["errors"]], ["o/alpha"])
-        self.assertIn("could not list o/alpha", review.format_queue(q))
+        text = review.format_queue(q)
+        self.assertIn("could not list o/alpha", text)
+        self.assertIn("partial: 1 of 2 repositories could not be listed", text)
+
+    def test_every_repo_failing_is_not_an_empty_queue(self):
+        self.register("alpha", "https://github.com/o/alpha.git")
+        text = review.format_queue(review.queue(gh=QueueGH({}, fail={"o/alpha"}), now=NOW))
+        self.assertNotIn("No open pull requests", text)
+        self.assertIn("Could not list 1 of 1 registered repositories", text)
+        self.assertIn("error: could not list o/alpha", text)
 
     def test_text_output(self):
         self.register("alpha", "https://github.com/o/alpha.git")
