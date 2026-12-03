@@ -468,6 +468,13 @@ def cmd_review(a):
         else:
             _out(review.format_floor(r))
         return 0
+    if a.rcmd == "record":
+        r = review.record(review.load_packet(a.packet), a.pr, dry_run=a.dry_run)
+        if a.json:
+            _json(r)
+        else:
+            _out(review.format_record(r))
+        return 0
     return 2
 
 
@@ -718,7 +725,7 @@ def build_parser():
     x.add_argument("--project", help="only this project's pull requests")
 
     rv = sub.add_parser("review", help="risk-adaptive review (docs/risk-review.md)")
-    rvs = rv.add_subparsers(dest="rcmd", metavar="<floor>")
+    rvs = rv.add_subparsers(dest="rcmd", metavar="<floor|record>")
     rvs.required = True
     x = rvs.add_parser("floor", help="the lowest risk tier a change can get under the global and repo policy")
     x.add_argument("--diff", help="a unified diff file, or - for stdin")
@@ -727,6 +734,12 @@ def build_parser():
     x.add_argument("--pr", help="a GitHub pull request URL; the repo policy is read from its base branch")
     x.add_argument("--repo-policy", help="use this repo policy file instead of the repository's")
     x.add_argument("--no-repo-policy", action="store_true", help="apply the global policy only")
+    x.add_argument("--json", action="store_true")
+    x = rvs.add_parser("record", help="validate a review packet, raise its tier to the floor and the rules, store "
+                                      "it per head sha, and set the PR's risk:<tier> label and review comment")
+    x.add_argument("--packet", required=True, help="the packet JSON file, or - for stdin")
+    x.add_argument("--pr", required=True, help="the GitHub pull request URL the packet classifies")
+    x.add_argument("--dry-run", action="store_true", help="print the result and the comment; store and post nothing")
     x.add_argument("--json", action="store_true")
 
     vp = sub.add_parser("vcs", help="learn from version control history (opt-in per project: vcs.level)")
