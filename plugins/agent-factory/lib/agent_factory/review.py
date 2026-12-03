@@ -1,0 +1,298 @@
+"""`agent-factory review`: risk-adaptive review (docs/risk-review.md).
+
+Phase 1a: the floor check. Phase 1b: `record`, which validates a judge's packet, recomputes the
+floor, applies the tier rules, stores the packet per head sha and posts a `risk:<tier>` label and one
+comment kept up to date.
+
+The repository policy is read from the base side of the change (the base ref locally, the PR's
+base branch on GitHub), so a change cannot lower its own classification by editing the policy;
+editing the policy is itself in the review-policy category.
+
+GitHub calls go through a `gh(args, paginate=False) -> str` callable (prs._gh by default), so tests
+can replace it; nothing here writes to GitHub when dry_run is set."""
+from __future__ import annotations
+
+import json
+import re
+import subprocess
+from pathlib import Path
+from urllib.parse import quote
+
+from . import paths
+from . import review_packet as rpk
+from . import review_policy as rp
+from .util import AFError, locked, now_iso, read_json, write_json
+
+
+def _git(root, *args, check=True):
+    r = subprocess.run(["git", "-C", str(root), *args], capture_output=True, text=True,
+                       stdin=subprocess.DEVNULL)
+    if check and r.returncode != 0:
+        raise AFError(f"git {' '.join(args[:2])} failed: {r.stderr.strip()[:300]}")
+    return r
+
+
+def git_root(cwd=None) -> Path:
+    r = _git(cwd or ".", "rev-parse", "--show-toplevel", check=False)
+    if r.returncode != 0:
+        raise AFError("not inside a git repository")
+    return Path(r.stdout.strip())
+
+
+def local_source(base, head="HEAD", cwd=None):
+    """(diff text, repo policy text or None, where) for base...head in the cwd's repository."""
+    root = git_root(cwd)
+    _git(root, "rev-parse", "--verify", "--quiet", base + "^{commit}")
+    diff = _git(root, "diff", "--no-color", "--no-ext-diff", "-M", f"{base}...{head}").stdout
+    pol = _git(root, "show", f"{base}:{rp.REPO_POLICY_PATH}", check=False)
+    text = pol.stdout if pol.returncode == 0 else None
+    return diff, text, (f"{base}:{rp.REPO_POLICY_PATH}" if text is not None else None)
+
+
+def _default_gh(args, paginate=False):
+    from . import prs
+    return prs._gh(args, paginate=paginate)
+
+
+def pr_source(url, gh=None):
+    """(diff text, repo policy text or None, where, pr info) for a GitHub pull request."""
+    from . import prs
+    gh = gh or _default_gh
+    owner, name, number, clean = prs.parse_url(url)
+    pr = json.loads(gh([f"repos/{owner}/{name}/pulls/{number}"]))
+    diff = gh(["-H", "Accept: application/vnd.github.v3.diff", f"repos/{owner}/{name}/pulls/{number}"])
+    base = (pr.get("base") or {}).get("ref") or "main"
+    try:
+        text = gh(["-H", "Accept: application/vnd.github.raw",
+                   f"repos/{owner}/{name}/contents/{rp.REPO_POLICY_PATH}?ref={quote(base, safe='/')}"])
+        where = f"{owner}/{name}@{base}:{rp.REPO_POLICY_PATH}"
+    except AFError as e:
+        if "404" not in str(e) and "Not Found" not in str(e):
+            raise
+        text, where = None, None
+    info = {"repo": f"{owner}/{name}", "number": number, "url": clean, "title": pr.get("title") or "",
+            "base": base, "head_sha": (pr.get("head") or {}).get("sha"),
+            "author": (pr.get("user") or {}).get("login"), "state": pr.get("state"),
+            "merged": bool(pr.get("merged_at"))}
+    return diff, text, where, info
+
+
+def floor_report(diff_text, repo_policy_text=None, repo_policy_where=None, global_path=None):
+    g = rp.load_global(global_path)
+    repo_doc = rp.parse_policy(repo_policy_text, repo_policy_where or "repo policy") if repo_policy_text else None
+    policy, warnings = rp.merge(g, repo_doc)
+    out = rp.floor(diff_text, policy)
+    out["policy"] = {"global_version": policy["version"], "repo_policy": repo_policy_where}
+    out["warnings"] = warnings
+    return out
+
+
+def format_floor(r) -> str:
+    cats = ", ".join(c["id"] for c in r["categories"]) or "none"
+    lines = [f"floor: {r['floor']}  prior: {r['prior']}  categories: {cats}",
+             f"{r['files']} files  +{r['additions']} -{r['deletions']}"
+             + ("  (large)" if r["large"] else "") + ("  (all files low-eligible)" if r["low_eligible"] else "")]
+    for c in r["categories"]:
+        ev = "; ".join(
+            f"{e['file']}" + (f":{e['line']}" if e.get("line") else "")
+            + (f" path {e['pattern']}" if e["match"] == "path" else f" {e['match']} #{e['pattern_index']}")
+            for e in c["evidence"])
+        more = c["evidence_count"] - len(c["evidence"])
+        lines.append(f"  {c['floor']:<8} {c['id']}: {ev}" + (f" (+{more} more)" if more > 0 else ""))
+    lines.append("repo policy: " + (r["policy"]["repo_policy"] or "none"))
+    for w in r["warnings"]:
+        lines.append("warning: " + w)
+    return "\n".join(lines)
+
+
+
+# ------------------------------------------------------------------ record (phase 1b)
+
+LABEL_PREFIX = "risk:"
+GREEN = ("success", "neutral", "skipped")
+
+
+def reviews_dir() -> Path:
+    return paths.data_dir() / "reviews"
+
+
+def store_file(repo, number) -> Path:
+    stem = re.sub(r"[^a-z0-9._-]", "-", f"{repo.replace('/', '-')}-{int(number)}".lower())
+    return reviews_dir() / f"{stem}.json"
+
+
+def load_packet(source) -> dict:
+    """A packet from a file path, or - for stdin."""
+    import sys
+    text = sys.stdin.read() if source == "-" else Path(source).read_text(encoding="utf-8")
+    try:
+        return json.loads(text)
+    except ValueError as e:
+        raise AFError(f"packet: not valid JSON: {e}")
+
+
+def ci_green(gh, repo, sha) -> bool:
+    """CI is green on sha: every check run completed with a passing conclusion, the combined status success
+    (or no statuses), and at least one run or status that succeeded. Any error reads as not green."""
+    try:
+        got = json.loads(gh([f"repos/{repo}/commits/{sha}/check-runs?per_page=100"]))
+        status = json.loads(gh([f"repos/{repo}/commits/{sha}/status"]))
+        runs = got.get("check_runs") or []
+        n_runs = got.get("total_count", len(runs)) or 0
+        n_status = status.get("total_count") or 0
+    except (AFError, ValueError, AttributeError, TypeError):
+        return False
+    if n_runs > len(runs):
+        return False  # more runs than one page shows: can't tell, so not green
+    if any(r.get("status") != "completed" or r.get("conclusion") not in GREEN for r in runs):
+        return False
+    if n_status and status.get("state") != "success":
+        return False
+    # Something must have run and passed: all-skipped runs (path filters) are not validation.
+    return n_status > 0 or any(r.get("conclusion") == "success" for r in runs)
+
+
+def secret_hits(text, global_path=None) -> list:
+    """Lines of text that match the global secrets patterns: such a comment is never posted."""
+    cat = rp.load_global(global_path)["categories"].get("secrets") or {}
+    rxs = [re.compile(p, re.IGNORECASE) for p in cat.get("patterns", []) + cat.get("critical_patterns", [])]
+    return [i for i, line in enumerate(text.splitlines(), 1) if any(rx.search(line) for rx in rxs)]
+
+
+def plan_labels(current, tier):
+    """(label to add or None, labels to remove) so the PR carries exactly one risk:<tier> label."""
+    want = LABEL_PREFIX + tier
+    add = None if want in current else want
+    remove = sorted(n for n in current if n.startswith(LABEL_PREFIX) and n != want)
+    return add, remove
+
+
+def find_review_comment(comments, viewer):
+    """The newest comment by viewer carrying the review marker, or None. comments: [{id, u, b}]."""
+    mine = [c for c in comments if c.get("u") == viewer and rpk.REVIEW_MARKER in (c.get("b") or "")]
+    return mine[-1] if mine else None
+
+
+def _lines(gh, path, jq):
+    out = []
+    for line in gh([path, "--jq", jq], paginate=True).splitlines():
+        line = line.strip()
+        if line:
+            try:
+                v = json.loads(line)
+                out.append(json.loads(v) if isinstance(v, str) else v)
+            except ValueError:
+                continue
+    return out
+
+
+def set_label(gh, repo, number, tier) -> list:
+    current = [x.get("name") for x in json.loads(gh([f"repos/{repo}/issues/{number}/labels?per_page=100"]))
+               if isinstance(x, dict)]
+    add, remove = plan_labels(current, tier)
+    done = []
+    if add:
+        gh([f"repos/{repo}/issues/{number}/labels", "-X", "POST", "-f", f"labels[]={add}"])
+        done.append(f"label added: {add}")
+    for name in remove:
+        try:
+            gh([f"repos/{repo}/issues/{number}/labels/{quote(name, safe='')}", "-X", "DELETE"])
+            done.append(f"label removed: {name}")
+        except AFError as e:
+            if "404" not in str(e) and "Not Found" not in str(e):
+                raise
+    return done or [f"label kept: {LABEL_PREFIX}{tier}"]
+
+
+def upsert_comment(gh, repo, number, body) -> str:
+    viewer = json.loads(gh(["user"])).get("login")
+    comments = _lines(gh, f"repos/{repo}/issues/{number}/comments?per_page=100",
+                      ".[] | {id: .id, u: .user.login, b: (.body // \"\")} | @json")
+    existing = find_review_comment(comments, viewer)
+    if existing and existing.get("b") == body:
+        return f"comment unchanged: {existing['id']}"
+    if existing:
+        gh([f"repos/{repo}/issues/comments/{existing['id']}", "-X", "PATCH", "-f", f"body={body}"])
+        return f"comment updated: {existing['id']}"
+    out = json.loads(gh([f"repos/{repo}/issues/{number}/comments", "-X", "POST", "-f", f"body={body}"]) or "{}")
+    return f"comment created: {out.get('id', '?')}"
+
+
+def store(recorded) -> Path:
+    pr = recorded["pr"]
+    f = store_file(pr["repo"], pr["number"])
+    paths.ensure_layout()
+    f.parent.mkdir(parents=True, exist_ok=True)
+    with locked(paths.lock_file()):
+        doc = read_json(f, {}) or {}
+        if not isinstance(doc.get("heads"), dict):
+            doc["heads"] = {}
+        if not isinstance(doc.get("history"), list):
+            doc["history"] = []
+        doc.update({"repo": pr["repo"], "number": pr["number"], "url": pr.get("url"), "latest": pr["head_sha"]})
+        doc["heads"][pr["head_sha"]] = recorded
+        doc["history"].append({"head_sha": pr["head_sha"], "tier": recorded["risk"]["tier"],
+                               "recorded_at": recorded["recorded_at"]})
+        write_json(f, doc)
+    return f
+
+
+def _vcs_level(owner, name):
+    from . import projects
+    key = projects.project_for_repo_slug(projects.slugify(f"{owner}-{name}"))
+    return projects.vcs_settings(key)["level"] if key else "off"
+
+
+def record(packet, url, dry_run=False, gh=None, global_path=None) -> dict:
+    """Validate, recompute the floor, apply the tier rules, then (unless dry_run) store, label and comment."""
+    from . import prs
+    gh = gh or _default_gh
+    rpk.validate(packet)
+    owner, name, number, clean_url = prs.parse_url(url)
+    repo = f"{owner}/{name}"
+    if packet["pr"]["repo"].lower() != repo.lower() or packet["pr"]["number"] != number:
+        raise AFError(f"the packet is for {packet['pr']['repo']}#{packet['pr']['number']}, not {repo}#{number}")
+    diff, pol_text, where, info = pr_source(clean_url, gh=gh)
+    head = (info.get("head_sha") or "").lower()
+    claimed = packet["pr"]["head_sha"].lower()
+    if not head or not head.startswith(claimed):
+        raise AFError(f"stale packet: it classifies {claimed[:12]} but the PR head is {head[:12] or 'unknown'}; "
+                      f"classify the current head")
+    report = floor_report(diff, pol_text, where, global_path=global_path)
+    level = _vcs_level(owner, name)
+    recorded = rpk.apply_rules(packet, report, level, ci_green=lambda: ci_green(gh, repo, head))
+    recorded["pr"].update({k: info[k] for k in ("url", "title", "author", "base") if info.get(k)})
+    recorded["pr"].update({"repo": repo, "number": number, "head_sha": head})
+    recorded.setdefault("classified_at", now_iso())
+    recorded["recorded_at"] = now_iso()
+    body = rpk.render(recorded, clean_url + "/files")
+    hits = secret_hits(body, global_path)
+    if hits:
+        raise AFError(f"the rendered comment matches a secret pattern on line(s) {hits}; remove it from the "
+                      f"packet's text. Nothing was stored or posted.")
+    result = {"pr": recorded["pr"], "tier": recorded["risk"]["tier"], "floor": report["floor"],
+              "claimed_tier": recorded["risk"]["claimed_tier"], "escalations": recorded["risk"]["escalations"],
+              "vcs_level": level, "warnings": report["warnings"], "comment": body, "actions": [],
+              "dry_run": bool(dry_run)}
+    if info.get("state") and info["state"] != "open":
+        result["warnings"] = result["warnings"] + [f"the PR is {'merged' if info.get('merged') else info['state']}"]
+    if dry_run:
+        return result
+    result["stored"] = str(store(recorded))
+    result["actions"] += set_label(gh, repo, number, recorded["risk"]["tier"])
+    result["actions"].append(upsert_comment(gh, repo, number, body))
+    return result
+
+
+def format_record(r) -> str:
+    pr = r["pr"]
+    lines = [f"{pr['repo']}#{pr['number']} at {pr['head_sha'][:12]}: risk {r['tier']} "
+             f"(floor {r['floor']}, judge said {r['claimed_tier']}, vcs.level {r['vcs_level']})"]
+    lines += ["raised: " + e for e in r["escalations"]]
+    lines += ["warning: " + w for w in r["warnings"]]
+    if r["dry_run"]:
+        lines += ["dry run: nothing stored or posted. The comment would be:", "", r["comment"]]
+    else:
+        lines.append("stored: " + r["stored"])
+        lines += r["actions"]
+    return "\n".join(lines)

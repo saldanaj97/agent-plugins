@@ -1,0 +1,316 @@
+"""Review risk policy and the deterministic floor check (docs/risk-review.md).
+
+The global policy ships with the plugin (policy/review-policy.default.json). A repository may add
+.agents/review-policy.json; it can add categories, add paths and patterns, raise a floor and add
+low_eligible paths, never lower a floor. `floor()` reads a unified diff and returns the lowest tier
+any judge may give the change, the categories that set it, and a prior for the judge.
+
+Evidence names files, lines and pattern indexes only, never the matched text, so a leaked secret
+is not copied into the packet. Standard library only."""
+from __future__ import annotations
+
+import json
+import re
+from pathlib import Path
+
+from .util import AFError
+
+TIERS = ("low", "medium", "high", "critical")
+GLOBAL_VERSION = 1
+REPO_POLICY_PATH = ".agents/review-policy.json"
+TOP_KEYS = {"version", "note", "categories", "low_eligible", "low_eligible_add_only"}
+LIST_KEYS = ("low_eligible", "low_eligible_add_only")
+CAT_KEYS = {"label", "floor", "paths", "patterns", "critical_patterns", "note"}
+MAX_EVIDENCE = 5
+LARGE_LINES = 400
+LARGE_FILES = 10
+
+
+def default_policy_path() -> Path:
+    return Path(__file__).resolve().parents[2] / "policy" / "review-policy.default.json"
+
+
+def rank(tier) -> int:
+    return TIERS.index(tier)
+
+
+def higher(a, b):
+    return a if rank(a) >= rank(b) else b
+
+
+# ------------------------------------------------------------------ loading and merging
+
+def _check(doc, where):
+    if not isinstance(doc, dict):
+        raise AFError(f"{where}: the policy must be a JSON object")
+    extra = set(doc) - TOP_KEYS
+    if extra:
+        raise AFError(f"{where}: unknown keys {sorted(extra)}; allowed: {sorted(TOP_KEYS)}")
+    cats = doc.get("categories", {})
+    if not isinstance(cats, dict):
+        raise AFError(f"{where}: categories must be an object")
+    for cid, c in cats.items():
+        if not isinstance(c, dict):
+            raise AFError(f"{where}: category {cid} must be an object")
+        extra = set(c) - CAT_KEYS
+        if extra:
+            raise AFError(f"{where}: category {cid}: unknown keys {sorted(extra)}")
+        if "floor" in c and c["floor"] not in TIERS:
+            raise AFError(f"{where}: category {cid}: floor must be one of {', '.join(TIERS)}")
+        for k in ("paths", "patterns", "critical_patterns"):
+            v = c.get(k, [])
+            if not isinstance(v, list) or not all(isinstance(x, str) for x in v):
+                raise AFError(f"{where}: category {cid}: {k} must be a list of strings")
+        for k in ("patterns", "critical_patterns"):
+            for p in c.get(k, []):
+                try:
+                    re.compile(p, re.IGNORECASE)
+                except re.error as e:
+                    raise AFError(f"{where}: category {cid}: bad pattern {p!r}: {e}")
+    for key in LIST_KEYS:
+        le = doc.get(key, [])
+        if not isinstance(le, list) or not all(isinstance(x, str) for x in le):
+            raise AFError(f"{where}: {key} must be a list of strings")
+    return doc
+
+
+def parse_policy(text, where) -> dict:
+    try:
+        doc = json.loads(text)
+    except ValueError as e:
+        raise AFError(f"{where}: not valid JSON: {e}")
+    return _check(doc, where)
+
+
+def load_global(path=None) -> dict:
+    p = Path(path) if path else default_policy_path()
+    doc = parse_policy(p.read_text(encoding="utf-8"), str(p))
+    for cid, c in doc["categories"].items():
+        if "floor" not in c:
+            raise AFError(f"{p}: global category {cid} needs a floor")
+    return doc
+
+
+def merge(global_doc, repo_doc=None):
+    """Returns (policy, warnings). The repo policy only adds or tightens."""
+    cats = {cid: {"label": c.get("label", cid), "floor": c["floor"], "paths": list(c.get("paths", [])),
+                  "patterns": list(c.get("patterns", [])),
+                  "critical_patterns": list(c.get("critical_patterns", [])), "source": "global"}
+            for cid, c in global_doc["categories"].items()}
+    low = {k: list(global_doc.get(k, [])) for k in LIST_KEYS}
+    warnings = []
+    if repo_doc:
+        for cid, c in repo_doc.get("categories", {}).items():
+            if cid in cats:
+                g = cats[cid]
+                if "floor" in c:
+                    if rank(c["floor"]) < rank(g["floor"]):
+                        warnings.append(f"repo policy tries to lower {cid} from {g['floor']} to {c['floor']}; "
+                                        f"ignored, global floors cannot be lowered")
+                    else:
+                        g["floor"] = c["floor"]
+                for k in ("paths", "patterns", "critical_patterns"):
+                    g[k] += [x for x in c.get(k, []) if x not in g[k]]
+                g["source"] = "global+repo"
+            else:
+                if "floor" not in c:
+                    raise AFError(f"repo policy: new category {cid} needs a floor")
+                cats[cid] = {"label": c.get("label", cid), "floor": c["floor"], "paths": list(c.get("paths", [])),
+                             "patterns": list(c.get("patterns", [])),
+                             "critical_patterns": list(c.get("critical_patterns", [])), "source": "repo"}
+        for k in LIST_KEYS:
+            low[k] += [x for x in repo_doc.get(k, []) if x not in low[k]]
+    return {"version": global_doc.get("version", GLOBAL_VERSION), "categories": cats, **low}, warnings
+
+
+# ------------------------------------------------------------------ globs
+
+_GLOB_CACHE = {}
+
+
+def glob_regex(pattern):
+    if pattern in _GLOB_CACHE:
+        return _GLOB_CACHE[pattern]
+    out, i, n = [], 0, len(pattern)
+    while i < n:
+        c = pattern[i]
+        if pattern.startswith("**/", i):
+            out.append("(?:.*/)?")
+            i += 3
+        elif pattern.startswith("**", i):
+            out.append(".*")
+            i += 2
+        elif c == "*":
+            out.append("[^/]*")
+            i += 1
+        elif c == "?":
+            out.append("[^/]")
+            i += 1
+        elif c == "[":
+            j = pattern.find("]", i + 1)
+            if j == -1:
+                out.append(re.escape(c))
+                i += 1
+            else:
+                body = pattern[i + 1:j]
+                if body.startswith("!"):
+                    body = "^" + body[1:]
+                out.append("[" + body.replace("\\", "\\\\") + "]")
+                i = j + 1
+        else:
+            out.append(re.escape(c))
+            i += 1
+    rx = re.compile("^" + "".join(out) + "$", re.IGNORECASE)
+    _GLOB_CACHE[pattern] = rx
+    return rx
+
+
+def path_matches(path, pattern) -> bool:
+    path = path.lstrip("/")
+    if "/" not in pattern:
+        return bool(glob_regex(pattern).match(path.rsplit("/", 1)[-1]))
+    return bool(glob_regex(pattern).match(path))
+
+
+# ------------------------------------------------------------------ diffs
+
+_HUNK = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@")
+
+
+def _unquote(p):
+    p = p.strip()
+    if len(p) >= 2 and p[0] == p[-1] == '"':
+        p = p[1:-1].encode("utf-8").decode("unicode_escape").encode("latin-1").decode("utf-8")
+    return p
+
+
+def _git_header_paths(line):
+    rest = line[len("diff --git "):]
+    if rest.startswith('"'):
+        m = re.match(r'^"a/(.*?)" "b/(.*)"$', rest)
+        if m:
+            return _unquote('"' + m.group(1) + '"'), _unquote('"' + m.group(2) + '"')
+    idx = rest.rfind(" b/")
+    if rest.startswith("a/") and idx != -1:
+        return rest[2:idx], rest[idx + 3:]
+    return None, None
+
+
+def parse_diff(text):
+    """Unified diff (git format) -> list of {path, old_path, added: [(line_no, text)], removed: int, binary}."""
+    files, cur, in_hunk, new_line = [], None, False, 0
+    for raw in (text or "").splitlines():
+        if raw.startswith("diff --git "):
+            a, b = _git_header_paths(raw)
+            cur = {"path": b or a or "", "old_path": a, "added": [], "removed": 0, "binary": False}
+            files.append(cur)
+            in_hunk = False
+            continue
+        if cur is None:
+            continue
+        if not in_hunk:
+            if raw.startswith("+++ "):
+                p = raw[4:].strip()
+                if p != "/dev/null":
+                    cur["path"] = _unquote(p)[2:] if _unquote(p).startswith("b/") else _unquote(p)
+                continue
+            if raw.startswith("--- "):
+                p = raw[4:].strip()
+                if p != "/dev/null":
+                    q = _unquote(p)
+                    cur["old_path"] = q[2:] if q.startswith("a/") else q
+                continue
+            if raw.startswith("rename from "):
+                cur["old_path"] = raw[len("rename from "):]
+                continue
+            if raw.startswith("rename to "):
+                cur["path"] = raw[len("rename to "):]
+                continue
+            if raw.startswith("Binary files ") or raw.startswith("GIT binary patch"):
+                cur["binary"] = True
+                continue
+        m = _HUNK.match(raw)
+        if m:
+            in_hunk = True
+            new_line = int(m.group(1))
+            continue
+        if not in_hunk:
+            continue
+        if raw.startswith("+"):
+            cur["added"].append((new_line, raw[1:]))
+            new_line += 1
+        elif raw.startswith("-"):
+            cur["removed"] += 1
+        elif raw.startswith("\\"):
+            pass
+        else:
+            new_line += 1
+    return files
+
+
+# ------------------------------------------------------------------ floor
+
+def _compiled(patterns):
+    return [re.compile(p, re.IGNORECASE) for p in patterns]
+
+
+def floor(diff_text, policy):
+    """The deterministic floor for a diff under a merged policy."""
+    files = parse_diff(diff_text)
+    if not files and (diff_text or "").strip():
+        # Fail closed: text that isn't a git diff (plain diff -u, an error page) must not read as "no change".
+        raise AFError("the diff has content but no git file headers (diff --git); use git diff or the --base/--pr "
+                      "options")
+    cats_out = []
+    result = "low"
+    for cid, c in policy["categories"].items():
+        evidence = []
+        cat_floor = None
+        pats = _compiled(c.get("patterns", []))
+        crit = _compiled(c.get("critical_patterns", []))
+        for f in files:
+            paths = {f["path"]} | ({f["old_path"]} if f.get("old_path") else set())
+            for pat in c.get("paths", []):
+                if any(path_matches(p, pat) for p in paths if p):
+                    evidence.append({"file": f["path"], "match": "path", "pattern": pat})
+                    cat_floor = higher(cat_floor or "low", c["floor"])
+                    break
+            for kind, group in (("critical_pattern", crit), ("pattern", pats)):
+                for idx, rx in enumerate(group):
+                    hit = next((ln for ln, t in f["added"] if rx.search(t)), None)
+                    if hit is not None:
+                        evidence.append({"file": f["path"], "match": kind, "pattern_index": idx, "line": hit})
+                        cat_floor = higher(cat_floor or "low", "critical" if kind == "critical_pattern" else c["floor"])
+        if cat_floor:
+            cats_out.append({"id": cid, "label": c.get("label", cid), "floor": cat_floor,
+                             "evidence": evidence[:MAX_EVIDENCE], "evidence_count": len(evidence)})
+            result = higher(result, cat_floor)
+    additions = sum(len(f["added"]) for f in files)
+    deletions = sum(f["removed"] for f in files)
+    text_files = [f for f in files if not f["binary"]]
+    def eligible(f):
+        if any(path_matches(f["path"], pat) for pat in policy.get("low_eligible", [])):
+            return True
+        return f["removed"] == 0 and any(path_matches(f["path"], pat)
+                                         for pat in policy.get("low_eligible_add_only", []))
+
+    low_eligible = bool(files) and all(eligible(f) for f in files)
+    large = additions + deletions > LARGE_LINES or len(text_files) > LARGE_FILES
+    if result != "low":
+        prior = result
+    elif low_eligible and not large:
+        prior = "low"
+    else:
+        prior = "medium"
+    cats_out.sort(key=lambda c: (-rank(c["floor"]), c["id"]))
+    return {
+        "floor": result,
+        "prior": prior,
+        "categories": cats_out,
+        "files": len(files),
+        "additions": additions,
+        "deletions": deletions,
+        "low_eligible": low_eligible,
+        "large": large,
+        "paths": [f["path"] for f in files],
+    }

@@ -243,6 +243,7 @@ The plugin puts `agent-factory` on the Bash tool's PATH, so roles and your sessi
 | `context --role <role>` | The lesson text a role receives when it starts |
 | `queue list\|show\|add\|done` | The review queue |
 | `prs track\|list\|sync` | Pull requests the factory opened, and their outcome (below `factory-prs` sync reads only whether they were merged or closed); a merged pull request marks its `Resolves-Queue:` items done |
+| `review floor\|record` | Risk-adaptive review ([docs/risk-review.md](docs/risk-review.md)): the lowest risk tier a diff or pull request can get under the review policy; `record` checks a review packet, stores it and sets the PR's `risk:<tier>` label and review comment (`--dry-run` posts nothing) |
 | `vcs sync\|handback\|show` | Learning from version control: read what is new, record a handback, show the project's setting |
 | `events pending` | Signals the brain hasn't read yet |
 | `worktrees clean` | Removes finished implementer worktrees |

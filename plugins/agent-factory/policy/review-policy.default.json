@@ -1,0 +1,64 @@
+{
+  "version": 1,
+  "note": "Global review-risk floors. A repository's .agents/review-policy.json may add categories, add paths and patterns, raise floors and add low_eligible paths; it can never lower a floor here. paths are globs on changed files (** spans folders; a glob without / matches the file name anywhere). patterns are case-insensitive regexes on added lines; critical_patterns make the category critical. low_eligible_add_only paths (tests) count as low-eligible only when the change removes no lines from them: pruning or rewriting tests weakens validation. See docs/risk-review.md.",
+  "categories": {
+    "auth": {
+      "label": "Authentication and authorization",
+      "floor": "high",
+      "paths": ["**/auth/**", "**/authn/**", "**/authz/**", "**/*auth.*", "**/auth[-_.]*", "**/*[-_]auth[-_.]*", "**/middleware.ts", "**/middleware.js", "**/*session*.*", "**/*permission*.*", "**/*rbac*.*", "**/*oauth*.*", "**/*login*.*", "**/*.entitlements", "**/*keychain*.*"],
+      "patterns": ["\\b(jwt|oauth2?|openid|saml)\\b", "\\bverify(token|signature|jwt)\\b", "\\bauthorization\\s*:", "\\b(clerk|nextauth|supabase\\.auth|getserversession|currentuser)\\b", "\\bsecitem(add|update|delete|copymatching)\\b"]
+    },
+    "security-privacy": {
+      "label": "Security and privacy",
+      "floor": "high",
+      "paths": ["**/security/**", "**/*crypto*.*", "**/*encrypt*.*", "**/*sanitiz*.*", "**/*csrf*.*", "**/*cors*.*", "**/*privacy*.*", "**/PrivacyInfo.xcprivacy"],
+      "patterns": ["\\bdangerouslysetinnerhtml\\b", "\\beval\\s*\\(", "\\binnerhtml\\s*=", "\\baccess-control-allow-origin\\b", "content-security-policy", "\\bservice[_-]?role\\b", "\\brow level security\\b|\\benable rls\\b|\\bdisable rls\\b", "rejectunauthorized\\s*:\\s*false|verify\\s*=\\s*false", "\\bcreatecipher(iv)?\\b|\\bcryptokit\\b"]
+    },
+    "secrets": {
+      "label": "Secrets and encryption keys",
+      "floor": "high",
+      "paths": ["**/.env", "**/.env.*", "**/.dev.vars", "**/*.pem", "**/*.key", "**/*.p8", "**/*.p12", "**/*secret*", "**/*credential*", "**/*.mobileprovision", "**/GoogleService-Info.plist"],
+      "patterns": ["(api[_-]?key|secret|token|password|passwd|private[_-]?key)\\s*[:=]\\s*['\"][^'\"\\s]{12,}['\"]", "\\bop://"],
+      "critical_patterns": ["-----begin [a-z ]*private key-----", "(?-i:\\bAKIA[0-9A-Z]{16}\\b)", "\\bsk-(live|proj|ant)-[a-z0-9_-]{16,}", "\\bgh[pousr]_[a-z0-9]{30,}", "\\bxox[abp]-[a-z0-9-]{20,}"]
+    },
+    "data-integrity": {
+      "label": "Data integrity, migrations and deletion",
+      "floor": "high",
+      "paths": ["**/migrations/**", "**/migration/**", "**/*.sql", "**/schema.prisma", "**/drizzle/**", "**/supabase/**", "**/*.xcdatamodeld/**", "**/*migration*.*", "**/*schemav[0-9]*.*"],
+      "patterns": ["\\b(alter|create|drop)\\s+(table|index|column|schema|policy|trigger|function)\\b", "\\bversionedschema\\b|\\bschemamigrationplan\\b", "\\bdeletemany\\b|\\bbulkdelete\\b", "\\bremoveitem\\(atpath|\\bremoveitem\\(at:|\\brm\\s+-rf\\b"],
+      "critical_patterns": ["\\bdrop\\s+(table|column|schema|database)\\b", "\\btruncate\\s+(table\\s+)?\\w", "\\bdelete\\s+from\\s+[\\w.\"]+\\s*;"]
+    },
+    "payments": {
+      "label": "Payments and billing",
+      "floor": "high",
+      "paths": ["**/*billing*", "**/*payment*", "**/*stripe*", "**/*checkout*", "**/*subscription*", "**/*invoice*", "**/*pricing*", "**/*.storekit"],
+      "patterns": ["\\bstripe\\b", "\\bstorekit\\b", "\\bproduct\\.purchase\\b|\\btransaction\\.updates\\b", "\\b(price|prod)_[a-z0-9]{10,}\\b"]
+    },
+    "prod-infra": {
+      "label": "Production infrastructure and deployment",
+      "floor": "high",
+      "paths": [".github/workflows/**", ".circleci/**", "**/Dockerfile", "**/docker-compose*.yml", "**/*.tf", "**/*.tfvars", "**/wrangler.toml", "**/wrangler.json", "**/wrangler.jsonc", "**/vercel.json", "**/netlify.toml", "**/fly.toml", "**/cloudbuild*.yaml", "**/k8s/**", "**/helm/**", "**/ci_scripts/**", "**/fastlane/**", "**/deploy/**", "**/infra/**"],
+      "patterns": ["\\bgcloud\\s+run\\s+deploy\\b", "\\bwrangler\\s+deploy\\b", "\\bvercel\\s+(deploy\\s+)?--prod\\b", "\\bterraform\\s+apply\\b"]
+    },
+    "breaking-interface": {
+      "label": "Breaking API and interface changes",
+      "floor": "high",
+      "paths": ["**/openapi*.yaml", "**/openapi*.yml", "**/openapi*.json", "**/*.proto", "**/*.graphql", "**/app/api/**", "**/pages/api/**"],
+      "patterns": []
+    },
+    "agent-governance": {
+      "label": "Agent permissions and governance",
+      "floor": "high",
+      "paths": ["**/.claude/**", "**/AGENTS.md", "**/CLAUDE.md", "**/.agents/**", "**/.codex/**", "**/.cursor/**", "**/.mcp.json", "**/.claude-plugin/**", "**/skills/**/SKILL.md"],
+      "patterns": ["\\bdangerouslydisablesandbox\\b", "\\bbypasspermissions\\b", "--dangerously-skip-permissions", "\"permissions\"\\s*:"]
+    },
+    "review-policy": {
+      "label": "Review policies and validation mechanisms",
+      "floor": "high",
+      "paths": ["**/.agents/review-policy.json", "**/policy/review-policy*.json", "**/CODEOWNERS", "**/.claude/approvals.yml", "**/.claude/classifiers/**", "**/REVIEW.md", "**/.husky/**", "**/.githooks/**", "**/*quiz*", "**/.pre-commit-config.yaml", "**/.swiftlint.yml", "**/eslint.config.*", "**/.eslintrc*", "**/biome.json", "**/vitest.config.*", "**/jest.config.*", "**/playwright.config.*"],
+      "patterns": ["\\b(it|test|describe)\\.skip\\(", "\\bxit\\(|\\bxdescribe\\(", "--no-verify\\b", "\\beslint-disable\\b", "@ts-ignore|@ts-expect-error", "\\bswiftlint:disable\\b"]
+    }
+  },
+  "low_eligible": ["**/*.md", "**/*.mdx", "**/*.txt", "docs/**", "**/*.png", "**/*.jpg", "**/*.jpeg", "**/*.gif", "**/*.svg", "**/*.webp", "**/*.ico", "**/*.pdf", "**/*.css", "**/*.scss", "**/*.xcassets/**", "**/*.lproj/**", "**/*.xcstrings"],
+  "low_eligible_add_only": ["**/test/**", "**/tests/**", "**/__tests__/**", "**/*.test.*", "**/*.spec.*", "**/*Tests/**", "**/*Tests.swift", "**/*.snap"]
+}
