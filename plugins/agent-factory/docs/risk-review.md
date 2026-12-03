@@ -1,6 +1,6 @@
 # Risk-adaptive review
 
-Status: four decisions made by the user on 2026-12-02 (marked "user" below); the rest are proposed. Phase 1a (policy and floor check) is built and tested; nothing below is measured yet.
+Status: four decisions made by the user on 2026-12-02 (marked "user" below); the rest are proposed. Phases 1a (policy and floor check) and 1b (`review record`, label and comment, policy guard) are built and tested against a fake `gh`; no label or comment has been posted to a real PR yet, and nothing below is measured.
 
 Plan of record in Notion: "Agent Factory — Risk-Adaptive Code Review" (Documents). This file is the repo copy of the design, the decisions and the evidence.
 
@@ -36,7 +36,7 @@ Claude Approvals: verified that it needs a Team or Enterprise Claude plan and th
 | `lead-eng` step 9-10 (before push, at PR open) | Phase 2: request classification; stop before the implementer when the preliminary tier is critical |
 | `prs sync` | Phase 2: detect new heads, mark packets stale |
 | chief "what is waiting" | Phase 1c: use `review queue` ordering |
-| `guard.py` | Phase 1b: block roles from editing review-policy files |
+| `guard.py` | Phase 1b (built): block roles from editing review-policy files |
 | lessons `HARD_LIMITS` | Phase 3: policy relaxations proposed as `loosens: skip-review` lessons |
 | events | Phase 3: `review_classified`, `review_override`, `review_audit` kinds |
 
@@ -52,6 +52,11 @@ Claude Approvals: verified that it needs a Team or Enterprise Claude plan and th
 | 2026-12-02 | proposed | Two-stage classification: deterministic floor, then an independent judge that can only raise above the floor; `review record` recomputes the floor and never trusts a packet's | Floors must not depend on a model; judgment needs a model | Two outputs to keep consistent; code enforces `tier >= floor` |
 | 2026-12-02 | proposed | Size (how much checking) stays separate from risk (how much human attention); risk high or above forces at least standard size | Different questions; small-but-dangerous diffs exist | Two labels on one PR |
 | 2026-12-02 | proposed | The packet is a comment updated in place, not a section of the PR body (the user's pick said body) | tidyhand and kindle-dashboard CI rewrite PR bodies | One more comment per PR |
+| 2026-12-02 | phase 1b | `review record` raises a tier below the floor instead of rejecting the packet, and records the raise in `escalations` (replaces "rejects `tier < floor`") | The floor is deterministic, so the corrected tier is known; rejecting would only make the judge rerun to say the same thing | A judge that keeps under-rating is visible only in `claimed_tier` and escalations, not as failures |
+| 2026-12-02 | phase 1b | Rule order: floor, then confidence, then low eligibility. Low confidence on a protected category therefore gives critical | Gives what a well-formed packet would have said (judge tier >= floor, then the confidence rule) | More critical PRs while judges report low confidence; revisit in the 1d backtest |
+| 2026-12-02 | phase 1b | Rule 2's "CI green" is read from GitHub (check runs and combined status on the head), never from the packet's `ci` checks; a packet `classifier` check that passed, with `validation.independent: true`, also counts | The packet is model-written; CI state is cheap to verify | One or two more API calls, only when the tier is still low |
+| 2026-12-02 | phase 1b | Packet text is neutralized before posting (no @-mentions, HTML or markers, one line per field), and a comment matching a global secret pattern is refused: nothing stored or posted | The comment posts as the user; the judge could copy a secret into free text | A packet that legitimately mentions `op://` must be reworded |
+| 2026-12-02 | phase 1b | The comment carries `<!-- agent-factory:review -->` (identity for the upsert) and ends with `<!-- agent-factory -->` | `prs sync` treats same-user comments without the factory marker as the user's feedback | Two markers to keep |
 
 ## 4. Risk policy
 
@@ -87,7 +92,7 @@ blast radius, reversibility, complexity, test coverage, uncertainty: each `low |
 ### Low-risk eligibility (all must hold)
 
 1. No category matched (floor is low), and every file is low-eligible. Test files are eligible only when the change adds to them and removes nothing (`low_eligible_add_only`): pruning or rewriting tests weakens validation.
-2. Independent validation exists: CI green on the head, or the classifier ran the project's checks.
+2. Independent validation exists: CI green on the head (read from GitHub), or the classifier ran the project's checks and they passed. Any failed check in the packet fails the rule.
 3. No unresolved critical or high finding.
 4. Judge confidence is high.
 5. The repository records escaped defects: its `vcs.level` is `local` or higher. Otherwise the tier is at least medium, because a loose tier that can't be measured can't be tuned.
@@ -102,7 +107,15 @@ Separate from the tier. `low` confidence raises the tier one step; `medium` conf
 
 ## 5. Review packet schema (v1)
 
-Stored at `<data>/reviews/<owner>-<repo>-<n>.json`, one entry per classified head sha.
+Stored at `<data>/reviews/<owner>-<repo>-<n>.json` as `{repo, number, url, latest, heads: {<sha>: packet}, history: [{head_sha, tier, recorded_at}]}`: one entry per classified head sha (recording the same sha again replaces it, so a retry after a failed post is safe), and every recording in `history`.
+
+`agent-factory review record --packet FILE|- --pr URL [--dry-run] [--json]` (built in 1b):
+
+1. Validates the packet: required `schema` 1, `pr.repo/number/head_sha`, `risk.tier/confidence/factors` (the five factors, each a rating and a why), `intent.objective`, `validation.independent` (a boolean). Unknown top-level keys, unknown factors and bad enums are rejected with every problem listed.
+2. Rejects a packet for another PR, then a stale one (its `head_sha`, full or a prefix, is not the PR's head). Nothing is stored or posted.
+3. Recomputes the floor from the PR's diff and the base-side repo policy, and replaces the packet's `risk.floor`, `risk.categories` and `policy` with it.
+4. Applies the rules (floor, confidence, low eligibility; `vcs.level` comes from the registered project whose remote is the repo, `off` when none) and keeps the judge's tier as `risk.claimed_tier`.
+5. Unless `--dry-run`: stores, sets `risk:<tier>` (adds it first, then removes other `risk:*` labels), and creates or updates the user's own comment carrying the review marker.
 
 ```json
 {
@@ -156,7 +169,7 @@ Human merge approval stays. No auto-merge until reliability is shown and the use
 | Phase | Delivers | Estimate |
 | --- | --- | --- |
 | 1a | Global policy, repo merge, `review floor` on a diff or PR; tests | half a day |
-| 1b | Packet schema validation, `review record`, label and comment; guard on policy files | half a day |
+| 1b (built) | Packet schema validation, `review record`, label and comment; guard on policy files | half a day |
 | 1c | `worker-risk` agent, `review queue`, chief integration | 1 day |
 | 1d | Backtest on the last 30 PRs per repo; user labels a sample; tune patterns | half a day + user time |
 | 2 | lead-eng integration, critical pre-approval stop, stale detection in `prs sync` | 1 day |
@@ -174,5 +187,9 @@ Acceptance criteria:
 - Low tier: no severe escaped defect (revert, post-merge fix, corrective PR) across 30 or more low merges; 10% random audit finds no high finding.
 - Review effort: median review minutes for low-tier PRs under 3, and lower queue latency than baseline for low and medium.
 - Tighten a category after one severe or two repeated failures; relax only with evidence and user acceptance.
+
+Guard limits: the guard blocks factory roles' Edit and Write calls on `.agents/review-policy.json` and `policy/review-policy*.json`, and Bash redirects, rm/mv/cp-style verbs, `sed -i` and `git rm/mv/checkout/restore` on them. It cannot see every way a program writes a file (`python -c`, `git apply`). The backstop is that floors read the policy from the PR's base side, and a change to a policy file is itself in the `review-policy` category (floor high).
+
+Unverified until the first real post (needs the user's OK): that adding a `risk:<tier>` label the repository doesn't have yet creates it, as the REST docs say.
 
 Open: review-time capture method, `vcs.level` per project (escaped-defect signals need `local` or higher), audit sample size per project.
