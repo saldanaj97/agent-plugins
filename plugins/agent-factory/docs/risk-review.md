@@ -1,6 +1,6 @@
 # Risk-adaptive review
 
-Status: four decisions made by the user on 2026-12-02 (marked "user" below); the rest are proposed. Phases 1a (policy and floor check) and 1b (`review record`, label and comment, policy guard) are built and tested against a fake `gh`; no label or comment has been posted to a real PR yet, and nothing below is measured.
+Status: four decisions made by the user on 2026-12-02 (marked "user" below); the rest are proposed. Phases 1a (policy and floor check), 1b (`review record`, label and comment, policy guard) and 1c (`review queue`, the `worker-risk` judge, chief integration) are built and tested against a fake `gh`. One label and comment have been posted to a real PR (section 8); nothing below is measured.
 
 Plan of record in Notion: "Agent Factory — Risk-Adaptive Code Review" (Documents). This file is the repo copy of the design, the decisions and the evidence.
 
@@ -35,7 +35,7 @@ Claude Approvals: verified that it needs a Team or Enterprise Claude plan and th
 | `agent-factory` CLI | New `review` command group: `floor`, `record`, `queue` |
 | `lead-eng` step 9-10 (before push, at PR open) | Phase 2: request classification; stop before the implementer when the preliminary tier is critical |
 | `prs sync` | Phase 2: detect new heads, mark packets stale |
-| chief "what is waiting" | Phase 1c: use `review queue` ordering |
+| chief "what is waiting" | Phase 1c (built): pull requests in `review queue` order; the chief starts `worker-risk` and runs `review record` when the user asks to classify |
 | `guard.py` | Phase 1b (built): block roles from editing review-policy files |
 | lessons `HARD_LIMITS` | Phase 3: policy relaxations proposed as `loosens: skip-review` lessons |
 | events | Phase 3: `review_classified`, `review_override`, `review_audit` kinds |
@@ -57,6 +57,12 @@ Claude Approvals: verified that it needs a Team or Enterprise Claude plan and th
 | 2026-12-02 | phase 1b | Rule 2's "CI green" is read from GitHub (check runs and combined status on the head), never from the packet's `ci` checks; a packet `classifier` check that passed, with `validation.independent: true`, also counts | The packet is model-written; CI state is cheap to verify | One or two more API calls, only when the tier is still low |
 | 2026-12-02 | phase 1b | Packet text is neutralized before posting (no @-mentions, HTML or markers, one line per field), and a comment matching a global secret pattern is refused: nothing stored or posted | The comment posts as the user; the judge could copy a secret into free text | A packet that legitimately mentions `op://` must be reworded |
 | 2026-12-02 | phase 1b | The comment carries `<!-- agent-factory:review -->` (identity for the upsert) and ends with `<!-- agent-factory -->` | `prs sync` treats same-user comments without the factory marker as the user's feedback | Two markers to keep |
+| 2026-12-03 | phase 1c | `review queue` lists each registered repo's open PRs with `repos/<owner>/<repo>/pulls?state=open` (one paginated call per repo), not `gh search` | Search results carry no head sha, which the stale check needs; the search API allows 30 requests a minute | One call per repo; a repo two projects share is listed once |
+| 2026-12-03 | phase 1c | A stale PR shows at its recorded tier or high, whichever is higher; an unclassified one at high | The commits since the record are unreviewed, and section 4 already shows unclassified PRs as high | A stale low PR jumps to high until it is reclassified |
+| 2026-12-03 | phase 1c | Order: tier (critical first), then project name, then oldest first, then repo and number; drafts are listed but left out of `next` | Ties need a fixed order for a deterministic queue; drafts still change, so judging them wastes a run | A draft that needs attention must be named to be classified |
+| 2026-12-03 | phase 1c | A repo whose listing fails is reported and the rest of the queue still prints; projects with no GitHub remote are listed as skipped | One bad token or outage shouldn't hide every other PR | The queue can be partial; the error line says which repo is missing |
+| 2026-12-03 | phase 1c | `worker-risk` (opus, tools Bash, Read, Glob, Grep) writes its packet to `$TMPDIR` and returns the path; it self-checks with `review record --dry-run` and never runs `record` without it. It writes no `classifier` checks, since it doesn't run the project's tests | The caller owns posting; the dry run catches schema and stale-head errors before the caller sees the packet | Read-only rests on its tools and instructions: the guard doesn't block it from running `record` without `--dry-run`. The guard reads heredoc bodies, so packet text must describe merge or push commands in words rather than spell them out |
+| 2026-12-03 | phase 1c | The chief starts `worker-risk` itself (the only worker it starts, at most three at once) and runs `review record` only when the user asks to classify; answering "what is waiting" only offers to | `record` posts a label and a comment as the user; "on demand" (decision above) means the user's ask | Nothing classifies a PR until the user asks |
 
 ## 4. Risk policy
 
@@ -157,7 +163,7 @@ Revisions: the packet keeps `head_sha`. A newer head makes the packet stale; rec
 ## 6. Orchestration
 
 ```
-gh search (registered repos, open PRs) ──> review queue ──> grouped by tier, then project
+pulls API (registered repos, open PRs) ──> review queue ──> grouped by tier, then project
             │                                   │
             └─ unclassified or stale ──> review floor (CLI) ──> worker-risk (read-only judge)
                                                                      │
@@ -170,9 +176,9 @@ Human merge approval stays. No auto-merge until reliability is shown and the use
 
 | Phase | Delivers | Estimate |
 | --- | --- | --- |
-| 1a | Global policy, repo merge, `review floor` on a diff or PR; tests | half a day |
+| 1a (built) | Global policy, repo merge, `review floor` on a diff or PR; tests | half a day |
 | 1b (built) | Packet schema validation, `review record`, label and comment; guard on policy files | half a day |
-| 1c | `worker-risk` agent, `review queue`, chief integration | 1 day |
+| 1c (built) | `worker-risk` agent, `review queue`, chief integration | 1 day |
 | 1d | Backtest on the last 30 PRs per repo; user labels a sample; tune patterns | half a day + user time |
 | 2 | lead-eng integration, critical pre-approval stop, stale detection in `prs sync` | 1 day |
 | 3 | Events, weekly calibration report, 10% random audit of low tier, relaxations as proposed lessons | 1 day |

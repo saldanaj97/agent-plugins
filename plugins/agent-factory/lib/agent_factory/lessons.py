@@ -13,7 +13,7 @@ from .util import AFError, atomic_write, locked, now_iso, parse_iso, read_doc, r
 ROLES = (
     "chief", "lead-eng", "lead-product", "lead-design", "lead-marketing", "lead-ops", "lead-research",
     "worker-implementer", "worker-tester", "worker-reviewer", "worker-verifier", "worker-writer", "worker-brand",
-    "brain",
+    "worker-risk", "brain",
 )
 # A role that does other roles' jobs also gets their lessons: the verifier tests and reviews
 # in one pass, so a lesson written for the tester or the reviewer applies to it too.

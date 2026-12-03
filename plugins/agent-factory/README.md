@@ -29,6 +29,7 @@ Names carry the rank, and each rank has one color wherever Claude Code shows age
 | chief | skill, runs in your session | Turns your request into assignments and starts the leads |
 | lead-eng | agent | Code work up to an open pull request; sizes each task and starts worker-implementer plus only the checkers its size needs (see [Team size](#team-size)) |
 | worker-implementer, worker-verifier, worker-tester, worker-reviewer | agents | Write the change; check it (the verifier tests and reviews in one pass, the tester and reviewer split the job on large changes); report back to lead-eng |
+| worker-risk | agent | Judges one open pull request's risk, read-only, and writes a review packet for `review record`; the chief starts it for unclassified or stale pull requests ([docs/risk-review.md](docs/risk-review.md)) |
 | lead-product | agent | Ideas, specs and issues |
 | lead-design | agent | Interface and interaction design |
 | lead-marketing | agent | Marketing plans; starts worker-writer and worker-brand for drafts and brand checks |
@@ -243,7 +244,7 @@ The plugin puts `agent-factory` on the Bash tool's PATH, so roles and your sessi
 | `context --role <role>` | The lesson text a role receives when it starts |
 | `queue list\|show\|add\|done` | The review queue |
 | `prs track\|list\|sync` | Pull requests the factory opened, and their outcome (below `factory-prs` sync reads only whether they were merged or closed); a merged pull request marks its `Resolves-Queue:` items done |
-| `review floor\|record` | Risk-adaptive review ([docs/risk-review.md](docs/risk-review.md)): the lowest risk tier a diff or pull request can get under the review policy; `record` checks a review packet, stores it and sets the PR's `risk:<tier>` label and review comment (`--dry-run` posts nothing) |
+| `review floor\|record\|queue` | Risk-adaptive review ([docs/risk-review.md](docs/risk-review.md)): the lowest risk tier a diff or pull request can get under the review policy; `record` checks a review packet, stores it and sets the PR's `risk:<tier>` label and review comment (`--dry-run` posts nothing); `queue` lists the open pull requests in registered repos by tier, then project, oldest first, and marks each classified, stale or unclassified (reads GitHub, writes nothing) |
 | `vcs sync\|handback\|show` | Learning from version control: read what is new, record a handback, show the project's setting |
 | `events pending` | Signals the brain hasn't read yet |
 | `worktrees clean` | Removes finished implementer worktrees |
