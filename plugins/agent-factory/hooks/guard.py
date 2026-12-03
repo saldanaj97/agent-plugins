@@ -155,8 +155,12 @@ def policy_protected(path, cwd):
             return True
         if name == ".agents" and os.path.exists(os.path.join(cand, "review-policy.json")):
             return True
-        if name == "policy" and os.path.isdir(cand) and any(POLICY_GLOB.match(n) for n in os.listdir(cand)):
-            return True
+        if name == "policy":
+            try:
+                if any(POLICY_GLOB.match(n) for n in os.listdir(cand)):
+                    return True
+            except OSError:  # not a folder, or unreadable: not a policy folder we can see
+                pass
     return False
 
 
@@ -436,8 +440,6 @@ def check_bash(role, command, cwd, lessons):
             block("turning version control learning on or off is the user's decision; ask the main session.")
     if bash_touches_lessons(command, cwd, lessons):
         block(lesson_reason(role))
-    if bash_touches_policy(command, cwd):
-        block(POLICY_REASON)
     # Merge, push and PR checks skip quoted text that only gets printed, searched or recorded.
     # The lesson, CLI and marker checks above and below need the quoted paths and bodies.
     runnable = mask_quoted_text(command)
@@ -456,6 +458,9 @@ def check_bash(role, command, cwd, lessons):
             "this posts to GitHub as the user without the marker line %s. Add it as the last line "
             "of the comment so the factory knows the comment is its own, then run the command again." % MARKER
         )
+    # Last, so an error in the newer path checks can't skip the checks above (errors let the call through).
+    if bash_touches_policy(command, cwd):
+        block(POLICY_REASON)
 
 
 POLICY_REASON = "review policy files are the user's to change; describe the change you want and ask the main session."

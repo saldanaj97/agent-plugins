@@ -92,7 +92,7 @@ blast radius, reversibility, complexity, test coverage, uncertainty: each `low |
 ### Low-risk eligibility (all must hold)
 
 1. No category matched (floor is low), and every file is low-eligible. Test files are eligible only when the change adds to them and removes nothing (`low_eligible_add_only`): pruning or rewriting tests weakens validation.
-2. Independent validation exists: CI green on the head (read from GitHub), or the classifier ran the project's checks and they passed. Any failed check in the packet fails the rule.
+2. Independent validation exists: CI green on the head (read from GitHub: every check run passed and at least one succeeded, all-skipped doesn't count), or the classifier ran the project's checks and they passed. Any failed check in the packet fails the rule.
 3. No unresolved critical or high finding.
 4. Judge confidence is high.
 5. The repository records escaped defects: its `vcs.level` is `local` or higher. Otherwise the tier is at least medium, because a loose tier that can't be measured can't be tuned.
@@ -147,6 +147,8 @@ Stored at `<data>/reviews/<owner>-<repo>-<n>.json` as `{repo, number, url, lates
   "audit": {"sampled": false}
 }
 ```
+
+`review record` adds `risk.claimed_tier` (the judge's tier before the rules) and `recorded_at` to what it stores. They are not valid input: a stored entry fed back in is rejected, so the rules can't be applied twice.
 
 Rendering by tier: low shows `risk`, `intent.objective`, `validation`, `concerns`; medium adds `decisions`, `acceptance`, flagged `changes`; high and critical show everything, consequential changes first. The packet is posted as one comment kept up to date (not the PR body: tidyhand and kindle-dashboard CI rewrite bodies) and as a `risk:<tier>` label.
 

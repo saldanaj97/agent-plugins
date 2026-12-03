@@ -132,19 +132,24 @@ def load_packet(source) -> dict:
 
 
 def ci_green(gh, repo, sha) -> bool:
-    """CI is green on sha: at least one check run or status, every check run completed with a passing
-    conclusion and the combined status success (or no statuses). Any error reads as not green."""
+    """CI is green on sha: every check run completed with a passing conclusion, the combined status success
+    (or no statuses), and at least one run or status that succeeded. Any error reads as not green."""
     try:
-        runs = json.loads(gh([f"repos/{repo}/commits/{sha}/check-runs?per_page=100"])).get("check_runs") or []
+        got = json.loads(gh([f"repos/{repo}/commits/{sha}/check-runs?per_page=100"]))
         status = json.loads(gh([f"repos/{repo}/commits/{sha}/status"]))
-    except (AFError, ValueError, AttributeError):
+        runs = got.get("check_runs") or []
+        n_runs = got.get("total_count", len(runs)) or 0
+        n_status = status.get("total_count") or 0
+    except (AFError, ValueError, AttributeError, TypeError):
         return False
-    n_status = status.get("total_count") or 0
-    if not runs and not n_status:
-        return False
+    if n_runs > len(runs):
+        return False  # more runs than one page shows: can't tell, so not green
     if any(r.get("status") != "completed" or r.get("conclusion") not in GREEN for r in runs):
         return False
-    return n_status == 0 or status.get("state") == "success"
+    if n_status and status.get("state") != "success":
+        return False
+    # Something must have run and passed: all-skipped runs (path filters) are not validation.
+    return n_status > 0 or any(r.get("conclusion") == "success" for r in runs)
 
 
 def secret_hits(text, global_path=None) -> list:

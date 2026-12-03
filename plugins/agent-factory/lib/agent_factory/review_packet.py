@@ -267,7 +267,7 @@ def clean(text, limit=MAX_FIELD) -> str:
     """Packet text, safe to post as the user: one line, no HTML or markers, no @-mentions, bounded."""
     s = re.sub(r"\s+", " ", str(text or "")).strip()
     s = s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
-    s = re.sub(r"(?<![A-Za-z0-9_./-])@(?=[A-Za-z0-9])", "@​", s)  # a mention, not owner/repo@ref
+    s = re.sub(r"(?<![A-Za-z0-9_])@(?=[A-Za-z0-9])", "@​", s)  # a mention, not owner/repo@ref
     s = s.replace("`", "'")
     return s if len(s) <= limit else s[: limit - 1] + "…"
 

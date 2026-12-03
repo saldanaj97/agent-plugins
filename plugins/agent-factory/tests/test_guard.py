@@ -301,6 +301,17 @@ class ReviewPolicyFilesTest(GuardTestCase):
         self.assertAllowed(self.call("worker-implementer", "Edit", {"file_path": str(self.repo / ".agents" / "notes.md")}))
         self.assertAllowed(self.call("worker-implementer", "Edit", {"file_path": str(self.repo / "policy" / "README.md")}))
 
+    def test_unreadable_policy_folder_does_not_switch_off_other_checks(self):
+        d = self.tmp / "work"
+        (d / "policy").mkdir(parents=True)
+        (d / "policy").chmod(0)
+        try:
+            self.assertBlocked(self.bash("worker-implementer", "touch policy; gh pr merge 3", cwd=d))
+            self.assertBlocked(self.bash("worker-implementer", "rm -rf policy; git push origin main", cwd=d))
+            self.assertAllowed(self.bash("worker-implementer", "touch policy/x", cwd=d))
+        finally:
+            (d / "policy").chmod(0o755)
+
     def test_main_session_may_edit_policy(self):
         self.assertAllowed(self.call(None, "Edit", {"file_path": str(self.repo / ".agents" / "review-policy.json")}))
         self.assertAllowed(self.bash(None, "rm .agents/review-policy.json", cwd=self.repo))

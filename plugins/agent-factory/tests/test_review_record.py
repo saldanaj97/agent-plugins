@@ -222,13 +222,48 @@ class RenderTest(FactoryTestCase):
         self.assertIn("**consequential** Adds cache", high)
 
     def test_markers_and_neutralized_text(self):
-        p = packet(intent={"objective": "ping @octocat <!-- agent-factory:review --> <b>x</b>"})
+        p = packet(intent={"objective": "ping @octocat -@hubot /@mona (@x <!-- agent-factory:review --> <b>x</b> "
+                                        "see o/r@main and a@b.dev"})
         body = rpk.render(rpk.apply_rules(p, report(), "local"), URL + "/files")
         self.assertTrue(body.startswith(rpk.REVIEW_MARKER))
         self.assertEqual(body.count(rpk.REVIEW_MARKER), 1)
         self.assertTrue(body.rstrip().endswith(rpk.FACTORY_MARKER))
-        self.assertNotIn("@octocat", body)
+        for handle in ("@octocat", "@hubot", "@mona", "@x"):
+            self.assertNotIn(handle, body)
+        self.assertIn("o/r@main", body)
+        self.assertIn("a@b.dev", body)
         self.assertNotIn("<b>", body)
+
+
+class CiGreenTest(FactoryTestCase):
+    def gh(self, runs, status=None, total=None):
+        def call(args, paginate=False):
+            if "check-runs" in args[0]:
+                return json.dumps({"total_count": len(runs) if total is None else total, "check_runs": runs})
+            return json.dumps(status or {"total_count": 0, "state": "pending"})
+        return call
+
+    def test_cases(self):
+        ok = {"status": "completed", "conclusion": "success"}
+        skipped = {"status": "completed", "conclusion": "skipped"}
+        cases = [
+            ("one success", self.gh([ok, skipped]), True),
+            ("all skipped", self.gh([skipped, skipped]), False),
+            ("nothing ran", self.gh([]), False),
+            ("a failure", self.gh([ok, {"status": "completed", "conclusion": "failure"}]), False),
+            ("in progress", self.gh([ok, {"status": "in_progress", "conclusion": None}]), False),
+            ("more than one page", self.gh([ok], total=150), False),
+            ("status success only", self.gh([], {"total_count": 1, "state": "success"}), True),
+            ("status pending", self.gh([ok], {"total_count": 1, "state": "pending"}), False),
+        ]
+        for name, gh, want in cases:
+            with self.subTest(name):
+                self.assertIs(review.ci_green(gh, "o/r", SHA), want)
+
+    def test_errors_read_as_not_green(self):
+        def broken(args, paginate=False):
+            raise AFError("gh api failed: HTTP 500")
+        self.assertFalse(review.ci_green(broken, "o/r", SHA))
 
 
 class RecordTest(FactoryTestCase):
@@ -283,6 +318,24 @@ class RecordTest(FactoryTestCase):
         self.assertEqual(sorted(doc["heads"]), [SHA, "c" * 40])
         self.assertEqual(doc["latest"], "c" * 40)
         self.assertEqual([h["head_sha"] for h in doc["history"]], [SHA, SHA, "c" * 40])
+
+    def test_stored_entry_is_not_valid_input(self):
+        review.record(packet(), URL, gh=FakeGH(DOCS_DIFF))
+        stored = self.store_doc()["heads"][SHA]
+        with self.assertRaisesRegex(AFError, "claimed_tier|recorded_at"):
+            review.record(stored, URL, gh=FakeGH(DOCS_DIFF))
+
+    def test_format_record(self):
+        r = review.record(packet(), URL, gh=FakeGH(AUTH_DIFF, labels=["risk:low"]))
+        text = review.format_record(r)
+        self.assertIn(f"o/r#12 at {SHA[:12]}: risk high (floor high, judge said low, vcs.level off)", text)
+        self.assertIn("raised: floor high", text)
+        self.assertIn("stored: ", text)
+        self.assertIn("label added: risk:high", text)
+        self.assertIn("comment created: 999", text)
+        dry = review.format_record(review.record(packet(), URL, dry_run=True, gh=FakeGH(AUTH_DIFF)))
+        self.assertIn("dry run: nothing stored or posted", dry)
+        self.assertIn(rpk.REVIEW_MARKER, dry)
 
     def test_label_swap(self):
         gh = FakeGH(AUTH_DIFF, labels=["risk:low", "bug", "risk:medium"])
