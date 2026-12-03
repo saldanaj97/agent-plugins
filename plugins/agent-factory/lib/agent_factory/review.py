@@ -296,3 +296,131 @@ def format_record(r) -> str:
         lines.append("stored: " + r["stored"])
         lines += r["actions"]
     return "\n".join(lines)
+
+
+# ------------------------------------------------------------------ queue (phase 1c)
+
+GITHUB_REMOTE_RE = re.compile(
+    r"^(?:https?://(?:[^@/]+@)?github\.com/|ssh://git@github\.com/|git@github\.com:)"
+    r"([A-Za-z0-9._-]+)/([A-Za-z0-9._-]+?)(?:\.git)?/?$")
+OPEN_PRS_JQ = (".[] | {number, title, url: .html_url, head_sha: .head.sha, created_at, "
+               "author: .user.login, draft} | @json")
+
+
+def github_repo(remote):
+    """owner/name for a GitHub remote URL (https, ssh or scp-style), else None."""
+    m = GITHUB_REMOTE_RE.match((remote or "").strip())
+    return f"{m.group(1)}/{m.group(2)}" if m else None
+
+
+def queue_repos():
+    """([{repo, project}], [{project, reason}]): one entry per GitHub repo of the registered projects.
+    A repo two projects share is listed once, under the first project by name."""
+    from . import projects
+    repos, skipped, seen = [], [], set()
+    for p in sorted(projects.list_projects(), key=lambda p: ((p.get("name") or p.get("key") or "").lower(),
+                                                              p.get("key") or "")):
+        name = p.get("name") or p.get("key") or "?"
+        repo = github_repo(p.get("remote"))
+        if not repo:
+            skipped.append({"project": name, "reason": "no GitHub remote"})
+            continue
+        if repo.lower() in seen:
+            continue
+        seen.add(repo.lower())
+        repos.append({"repo": repo, "project": name})
+    return repos, skipped
+
+
+def open_prs(gh, repo) -> list:
+    return [x for x in _lines(gh, f"repos/{repo}/pulls?state=open&per_page=100", OPEN_PRS_JQ)
+            if isinstance(x, dict) and isinstance(x.get("number"), int)]
+
+
+def stored_state(repo, number, head_sha):
+    """(state, stored tier or None, recorded head or None): unclassified, stale or classified."""
+    doc = read_json(store_file(repo, number), None)
+    latest = doc.get("latest") if isinstance(doc, dict) else None
+    heads = doc.get("heads") if isinstance(doc, dict) and isinstance(doc.get("heads"), dict) else {}
+    entry = heads.get(latest) if latest else None
+    tier = ((entry or {}).get("risk") or {}).get("tier") if isinstance(entry, dict) else None
+    if not latest or tier not in rp.TIERS:
+        return "unclassified", None, None
+    if (head_sha or "").lower() != latest.lower():
+        return "stale", tier, latest
+    return "classified", tier, latest
+
+
+def _waited(created, now):
+    from .util import parse_iso
+    t = parse_iso(created)
+    if not t:
+        return "?"
+    s = max(0, int((now - t).total_seconds()))
+    if s >= 86400:
+        return f"{s // 86400}d"
+    if s >= 3600:
+        return f"{s // 3600}h"
+    return f"{s // 60}m"
+
+
+def queue(gh=None, now=None) -> dict:
+    """Open PRs in registered repos, ordered by tier (critical first), then project, then oldest first.
+
+    Unclassified PRs show as high (docs/risk-review.md section 4). A stale PR (new commits since its
+    record) shows at its recorded tier or high, whichever is higher: the new commits are unreviewed.
+    `next` lists the unclassified and stale non-draft PRs, in queue order, for worker-risk."""
+    import datetime
+    gh = gh or _default_gh
+    now = now or datetime.datetime.now(datetime.timezone.utc)
+    repos, skipped = queue_repos()
+    items, errors = [], []
+    for r in repos:
+        try:
+            listed = open_prs(gh, r["repo"])
+        except AFError as e:
+            errors.append({"repo": r["repo"], "project": r["project"], "error": str(e)[:300]})
+            continue
+        for p in listed:
+            sha = (p.get("head_sha") or "").lower()
+            state, stored, recorded = stored_state(r["repo"], p["number"], sha)
+            tier = stored if state == "classified" else (rp.higher(stored, "high") if stored else "high")
+            items.append({"repo": r["repo"], "number": p["number"], "project": r["project"],
+                          "url": p.get("url") or f"https://github.com/{r['repo']}/pull/{p['number']}",
+                          "title": p.get("title") or "", "author": p.get("author"),
+                          "created_at": p.get("created_at"), "draft": bool(p.get("draft")), "head_sha": sha,
+                          "state": state, "tier": tier, "stored_tier": stored, "recorded_head": recorded,
+                          "waited": _waited(p.get("created_at"), now)})
+    items.sort(key=lambda i: (-rp.rank(i["tier"]), i["project"].lower(), i["created_at"] or "",
+                              i["repo"].lower(), i["number"]))
+    nxt = [i["url"] for i in items if i["state"] != "classified" and not i["draft"]]
+    return {"repos": [r["repo"] for r in repos], "items": items, "next": nxt, "errors": errors,
+            "skipped": skipped}
+
+
+def format_queue(q) -> str:
+    lines = []
+    if not q["repos"]:
+        lines.append("No registered project has a GitHub remote.")
+    elif not q["items"]:
+        n = len(q["repos"])
+        lines.append(f"No open pull requests in {n} registered {'repository' if n == 1 else 'repositories'}.")
+    for tier in reversed(rp.TIERS):
+        group = [i for i in q["items"] if i["tier"] == tier]
+        if not group:
+            continue
+        lines.append(f"{tier} ({len(group)})")
+        for i in group:
+            state = i["state"] + (f", was {i['stored_tier']}" if i["state"] == "stale" else "")
+            draft = "draft, " if i["draft"] else ""
+            title = re.sub(r"\s+", " ", i["title"]).strip()
+            title = title if len(title) <= 100 else title[:99] + "…"
+            lines.append(f"  {i['project']}: {title} ({draft}{state}, waited {i['waited']}) "
+                         f"{i['url']}")
+    if q["next"]:
+        lines.append("worker-risk next: " + " ".join(q["next"]))
+    for e in q["errors"]:
+        lines.append(f"error: could not list {e['repo']}: {e['error']}")
+    for s in q["skipped"]:
+        lines.append(f"skipped: {s['project']} ({s['reason']})")
+    return "\n".join(lines)

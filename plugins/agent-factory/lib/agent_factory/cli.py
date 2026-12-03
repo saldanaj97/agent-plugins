@@ -475,6 +475,13 @@ def cmd_review(a):
         else:
             _out(review.format_record(r))
         return 0
+    if a.rcmd == "queue":
+        q = review.queue()
+        if a.json:
+            _json(q)
+        else:
+            _out(review.format_queue(q))
+        return 0
     return 2
 
 
@@ -725,7 +732,7 @@ def build_parser():
     x.add_argument("--project", help="only this project's pull requests")
 
     rv = sub.add_parser("review", help="risk-adaptive review (docs/risk-review.md)")
-    rvs = rv.add_subparsers(dest="rcmd", metavar="<floor|record>")
+    rvs = rv.add_subparsers(dest="rcmd", metavar="<floor|record|queue>")
     rvs.required = True
     x = rvs.add_parser("floor", help="the lowest risk tier a change can get under the global and repo policy")
     x.add_argument("--diff", help="a unified diff file, or - for stdin")
@@ -740,6 +747,9 @@ def build_parser():
     x.add_argument("--packet", required=True, help="the packet JSON file, or - for stdin")
     x.add_argument("--pr", required=True, help="the GitHub pull request URL the packet classifies")
     x.add_argument("--dry-run", action="store_true", help="print the result and the comment; store and post nothing")
+    x.add_argument("--json", action="store_true")
+    x = rvs.add_parser("queue", help="open pull requests in registered repos by risk tier (critical first), then "
+                                     "project, oldest first; marks each classified, stale or unclassified")
     x.add_argument("--json", action="store_true")
 
     vp = sub.add_parser("vcs", help="learn from version control history (opt-in per project: vcs.level)")
