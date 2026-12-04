@@ -20,7 +20,8 @@ GLOBAL_VERSION = 1
 REPO_POLICY_PATH = ".agents/review-policy.json"
 TOP_KEYS = {"version", "note", "categories", "low_eligible", "low_eligible_add_only"}
 LIST_KEYS = ("low_eligible", "low_eligible_add_only")
-CAT_KEYS = {"label", "floor", "paths", "patterns", "critical_patterns", "note"}
+CAT_KEYS = {"label", "floor", "paths", "patterns", "critical_patterns", "not_in_tests", "note"}
+PATTERN_REF = re.compile(r"^pattern#(\d+)$")
 MAX_EVIDENCE = 5
 LARGE_LINES = 400
 LARGE_FILES = 10
@@ -67,6 +68,14 @@ def _check(doc, where):
                     re.compile(p, re.IGNORECASE)
                 except re.error as e:
                     raise AFError(f"{where}: category {cid}: bad pattern {p!r}: {e}")
+        nit = c.get("not_in_tests", [])
+        if not isinstance(nit, list) or not all(isinstance(x, str) for x in nit):
+            raise AFError(f"{where}: category {cid}: not_in_tests must be a list of strings")
+        for x in nit:
+            m = PATTERN_REF.match(x)
+            if not (x in c.get("paths", []) or (m and int(m.group(1)) < len(c.get("patterns", [])))):
+                raise AFError(f"{where}: category {cid}: not_in_tests entry {x!r} names none of its paths or "
+                              f"patterns (pattern#N); critical patterns cannot be exempted")
     for key in LIST_KEYS:
         le = doc.get(key, [])
         if not isinstance(le, list) or not all(isinstance(x, str) for x in le):
@@ -95,12 +104,19 @@ def merge(global_doc, repo_doc=None):
     """Returns (policy, warnings). The repo policy only adds or tightens."""
     cats = {cid: {"label": c.get("label", cid), "floor": c["floor"], "paths": list(c.get("paths", [])),
                   "patterns": list(c.get("patterns", [])),
-                  "critical_patterns": list(c.get("critical_patterns", [])), "source": "global"}
+                  "critical_patterns": list(c.get("critical_patterns", [])),
+                  "not_in_tests": list(c.get("not_in_tests", [])), "source": "global"}
             for cid, c in global_doc["categories"].items()}
+    # Test files for not_in_tests come from the global policy only: a repo's own add-only globs could
+    # otherwise mark source files as tests and exempt them.
+    test_paths = list(global_doc.get("low_eligible_add_only", []))
     low = {k: list(global_doc.get(k, [])) for k in LIST_KEYS}
     warnings = []
     if repo_doc:
         for cid, c in repo_doc.get("categories", {}).items():
+            if c.get("not_in_tests"):
+                warnings.append(f"repo policy sets not_in_tests on {cid}; ignored, only the global policy can "
+                                f"exempt test files")
             if cid in cats:
                 g = cats[cid]
                 if "floor" in c:
@@ -117,10 +133,12 @@ def merge(global_doc, repo_doc=None):
                     raise AFError(f"repo policy: new category {cid} needs a floor")
                 cats[cid] = {"label": c.get("label", cid), "floor": c["floor"], "paths": list(c.get("paths", [])),
                              "patterns": list(c.get("patterns", [])),
-                             "critical_patterns": list(c.get("critical_patterns", [])), "source": "repo"}
+                             "critical_patterns": list(c.get("critical_patterns", [])), "not_in_tests": [],
+                             "source": "repo"}
         for k in LIST_KEYS:
             low[k] += [x for x in repo_doc.get(k, []) if x not in low[k]]
-    return {"version": global_doc.get("version", GLOBAL_VERSION), "categories": cats, **low}, warnings
+    return ({"version": global_doc.get("version", GLOBAL_VERSION), "categories": cats, "test_paths": test_paths,
+             **low}, warnings)
 
 
 # ------------------------------------------------------------------ globs
@@ -264,20 +282,27 @@ def floor(diff_text, policy, max_evidence=MAX_EVIDENCE):
                       "options")
     cats_out = []
     result = "low"
+    test_globs = policy.get("test_paths", [])
     for cid, c in policy["categories"].items():
         evidence = []
         cat_floor = None
         pats = _compiled(c.get("patterns", []))
         crit = _compiled(c.get("critical_patterns", []))
+        exempt = set(c.get("not_in_tests", []))
         for f in files:
             paths = {f["path"]} | ({f["old_path"]} if f.get("old_path") else set())
+            is_test = all(any(path_matches(p, g) for g in test_globs) for p in paths if p)
             for pat in c.get("paths", []):
+                if is_test and pat in exempt:
+                    continue
                 if any(path_matches(p, pat) for p in paths if p):
                     evidence.append({"file": f["path"], "match": "path", "pattern": pat})
                     cat_floor = higher(cat_floor or "low", c["floor"])
                     break
             for kind, group in (("critical_pattern", crit), ("pattern", pats)):
                 for idx, rx in enumerate(group):
+                    if is_test and kind == "pattern" and f"pattern#{idx}" in exempt:
+                        continue
                     hit = next((ln for ln, t in f["added"] if rx.search(t)), None)
                     if hit is not None:
                         evidence.append({"file": f["path"], "match": kind, "pattern_index": idx, "line": hit})

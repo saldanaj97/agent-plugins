@@ -148,6 +148,52 @@ class BacktestPatternTest(FactoryTestCase):
         self.assertIn("auth", self.cats(diff_for("src/webhookSignature.ts", ["x"]))[1])
 
 
+class NotInTestsTest(FactoryTestCase):
+    """Tightenings the user approved after the 1d backtest: noisy name globs and one pattern skip test files."""
+
+    def cats(self, d, repo=None):
+        r = rp.floor(d, policy(repo)[0])
+        return r["floor"], [c["id"] for c in r["categories"]]
+
+    def test_truncate_needs_sql_form(self):
+        self.assertEqual(self.cats(diff_for("ui/View.swift", ["// labels truncate at these sizes"]))[0], "low")
+        self.assertEqual(self.cats(diff_for("db/reset.sql", ["TRUNCATE TABLE users;"]))[0], "critical")
+        self.assertEqual(self.cats(diff_for("db/reset.ts", ["await sql`truncate users;`"]))[0], "critical")
+
+    def test_remove_pattern_skips_tests_but_not_source(self):
+        line = ["try FileManager.default.removeItem(at: url)"]
+        self.assertEqual(self.cats(diff_for("Tests/CacheTests.swift", line))[0], "low")
+        self.assertEqual(self.cats(diff_for("Sources/Cache.swift", line)), ("high", ["data-integrity"]))
+
+    def test_name_globs_skip_test_files(self):
+        for path in ("tests/unit/secrets-sync.spec.ts", "tests/db-migration.spec.ts", "tests/app/pricing/Table.spec.tsx",
+                     "Tests/SessionTests.swift"):
+            self.assertEqual(self.cats(diff_for(path, ["x"]))[0], "low", path)
+        for path in ("scripts/secrets-sync.ts", "src/db-migration.ts", "src/pricing.ts", "src/session.ts"):
+            self.assertEqual(self.cats(diff_for(path, ["x"]))[0], "high", path)
+
+    def test_critical_patterns_still_fire_in_tests(self):
+        self.assertEqual(self.cats(diff_for("tests/db.spec.ts", ["DROP TABLE users"]))[0], "critical")
+
+    def test_folder_globs_still_fire_in_tests(self):
+        self.assertIn("security-privacy", self.cats(diff_for("tests/security/rls.spec.ts", [], removed=3))[1])
+        self.assertIn("auth", self.cats(diff_for("tests/http/signature.spec.ts", [], removed=3))[1])
+
+    def test_repo_cannot_exempt_or_widen_tests(self):
+        repo = rp.parse_policy(json.dumps({"low_eligible_add_only": ["src/**"],
+                                           "categories": {"auth": {"paths": ["**/*session*.*"],
+                                                                    "not_in_tests": ["**/*session*.*"]}}}), "repo")
+        p, warnings = policy(repo)
+        self.assertTrue(any("not_in_tests" in w for w in warnings))
+        self.assertEqual(rp.floor(diff_for("src/session.ts", ["x"]), p)["floor"], "high")
+
+    def test_not_in_tests_must_name_a_path_or_pattern(self):
+        for bad in (["**/nope/**"], ["pattern#99"], ["critical#0"]):
+            with self.assertRaises(AFError):
+                rp.parse_policy(json.dumps({"categories": {"x": {"floor": "high", "paths": ["a/**"], "patterns": ["y"],
+                                                                 "critical_patterns": ["z"], "not_in_tests": bad}}}), "p")
+
+
 class RepoPolicyTest(FactoryTestCase):
     def test_repo_policy_can_add_a_category_and_raise_a_floor(self):
         repo = {"categories": {

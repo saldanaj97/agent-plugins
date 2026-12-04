@@ -67,6 +67,7 @@ Claude Approvals: verified that it needs a Team or Enterprise Claude plan and th
 | 2026-12-03 | user | Label a per-pattern sample: up to 3 PRs for each pattern that fired, plus 20 random floor-low PRs spread across repos (seed 20261203), instead of all 92 floor hits. Claude later labeled every remaining floor-low PR too (80 in all) | 92 hits would take about 28 rounds of questions; the per-pattern sample still covers every pattern | A pattern with more than 3 hits has its false-positive rate measured on 3 PRs |
 | 2026-12-03 | user | Claude labeled the sample from the cached diffs, and the user reviews and overrides those labels, instead of labeling it blind | The user asked for Claude's opinion rather than answering each question | The labels are not independent of the person who tuned the patterns; recall is "measured against Claude's labels" until the user has reviewed them |
 | 2026-12-03 | phase 1d | Kept the 1b rule that low confidence on a protected category gives critical, unchanged, and deferred the decision to phase 3 | The backtest runs no judge, so the confidence it depends on was not measured. On the 36 labeled floor-high PRs, the labeler gave critical to none; the only floor-critical PR was a false positive. So critical is rare in practice, and the rule's cost (extra critical PRs) can only be seen once worker-risk runs live | Until phase 3 measures it, low-confidence judgements on protected PRs will show as critical |
+| 2026-12-03 | user | Narrowed three noisy rules, approved by the user on the 1d evidence. The `truncate` critical pattern needs SQL form (`truncate table x` or `truncate x;`). A new global-only `not_in_tests` key exempts test files from the `removeItem`/`rm -rf` pattern and from the name globs `*migration*`, `*secret*`, `*pricing*` and `*session*` | These rules produced false positives on test files and prose without catching any labeled protected PR. Recall on the sample stayed at 24 of 25 | A real risk in a test file named like `*secret*` now needs a folder glob, a content pattern or a critical pattern to catch it. Critical patterns always fire, and a repo policy cannot set `not_in_tests` or widen the test globs it uses |
 
 ## 4. Risk policy
 
@@ -85,7 +86,7 @@ The full diff is always one link away.
 
 `auth`, `security-privacy`, `secrets`, `data-integrity` (migrations, schema, deletion), `payments`, `prod-infra` (deploy workflows, IaC, CI), `breaking-interface`, `agent-governance` (agent permissions, hooks, settings, agent instructions), `review-policy` (this policy, CODEOWNERS, quiz and review hooks). Each is high; destructive data operations (`DROP`, `TRUNCATE`, unbounded `DELETE`) are critical. Patterns are in `policy/review-policy.default.json`.
 
-A category matches on changed paths (glob) or on added lines (regex). Path matches are the primary signal; content patterns catch protected code outside the expected folders.
+A category matches on changed paths (glob) or on added lines (regex). Path matches are the primary signal; content patterns catch protected code outside the expected folders. A category's `not_in_tests` list (global policy only) names path globs and `pattern#N` entries that don't fire on test files, as the global `low_eligible_add_only` globs define them. Critical patterns always fire.
 
 ### Repository overrides
 
@@ -93,6 +94,7 @@ A category matches on changed paths (glob) or on added lines (regex). Path match
 
 - `categories`: a repo may add categories, add paths and patterns to global ones, and raise a floor. A lower floor is ignored with a warning.
 - `low_eligible`: a repo may add paths that can be low risk (still subject to the floors).
+- `not_in_tests`: a repo may not set it. It is ignored with a warning, because exempting files lowers a floor.
 - Unknown keys are rejected, so a typo cannot silently drop a rule.
 
 ### Factors the judge rates
@@ -204,25 +206,28 @@ Acceptance criteria:
 
 Command: `agent-factory review backtest`, one read-only pass on 2026-12-03, then `review backtest --offline` after each pattern change. Set: the 30 most recently closed PRs (merged or not) of each registered repo, or all of them when a repo has fewer. Total: 142 PRs, 0 fetch or floor errors. The repo policy was read at each PR's base commit. Most of these repos are private, so this section names PRs only as `repo#number` with a category.
 
-Floor per repo, after the pattern changes below:
+Floor per repo, after all the changes below (policy version 3):
 
 | Repo | PRs | low | high | critical |
 | --- | --- | --- | --- | --- |
 | agent-factory | 2 | 1 | 1 | 0 |
-| atlaris | 30 | 6 | 24 | 0 |
-| automation-script-ui | 3 | 0 | 3 | 0 |
-| career-ops-client | 30 | 13 | 16 | 1 |
+| atlaris | 30 | 8 | 22 | 0 |
+| automation-script-ui | 3 | 1 | 2 | 0 |
+| career-ops-client | 30 | 15 | 15 | 0 |
 | kindle-dashboard | 15 | 0 | 15 | 0 |
 | shareplay-spotify-bridge | 5 | 0 | 5 | 0 |
 | tidyhand | 27 | 1 | 26 | 0 |
 | trading | 30 | 23 | 7 | 0 |
 
-Before the changes, 92 PRs had a floor of high or above (91 high, 1 critical) and 50 had low. After them, 98 do. The most frequent hits are in `agent-governance`: `**/AGENTS.md` (44 PRs), `**/.agents/**` (20) and `**/.claude/**` (17). Next is `data-integrity` pattern 3 (`removeItem` or `rm -rf`, 16 PRs, mostly in tests).
+Before the changes, 92 PRs had a floor of high or above (91 high, 1 critical) and 50 had low. After the additions, 98 did; after the narrowing, 93 do. The most frequent hits are in `agent-governance`: `**/AGENTS.md` (44 PRs), `**/.agents/**` (20) and `**/.claude/**` (17). Next is `data-integrity` pattern 3 (`removeItem` or `rm -rf`, 16 PRs, mostly in tests).
 
-Labeled sample: 80 PRs, listed in `<data>/backtest/labels.json` with the labeler of each.
+Labeled sample: 84 PRs, listed in `<data>/backtest/labels.json` with the labeler of each.
 
 - 31 PRs cover every pattern that fired, up to 3 PRs per pattern.
-- 49 are floor-low: 20 random (seed 20261203, spread across repos), then the other 29 that were still low after the first pattern changes.
+- 53 are floor-low:
+  - 20 random (seed 20261203, spread across repos);
+  - the other 29 that were still low after the pattern additions;
+  - 4 that the narrowing made low.
 
 Every PR that is floor-low under the final policy is labeled. Claude labeled them from the diffs; the user's review is pending (see section 3). A labeled PR counts as protected when its label is high or critical and names a policy category. A high label given only for broad impact doesn't count.
 
@@ -235,14 +240,15 @@ Measured on the labeled sample:
   - kindle-dashboard#6 (prod-infra, a boot-time device job): fixed.
   - atlaris#987 (security-privacy, a pruned request-signing test): fixed.
   - career-ops-client#44 (data-integrity, sync rules for deleted and merged rows): not fixed. No global pattern catches it without overfitting. The proposed fix is a repo override in that repo, which waits for the user.
-- **False positives** (floor of high or above, labeled low or medium): 11 of 31 before the changes, and 12 of 36 after (33%). The one added is atlaris#981, which pruned tests in a `billing/` folder. By pattern, after the changes:
+- **False positives** (floor of high or above, labeled low or medium): 11 of 31 before the changes. 12 of 36 after the additions (atlaris#981 was added; it pruned tests in a `billing/` folder). 11 of 35 after the narrowing (31%). By pattern, after the additions and before the narrowing:
   - `**/AGENTS.md`: 4.
   - 2 each: `**/*session*.*`, auth pattern 3, data-integrity pattern 3, `**/*pricing*`, payments pattern 0, `**/*secret*`.
   - 1 each: data-integrity critical pattern 1, `**/deploy/**`, `**/ci_scripts/**`, and others.
   - Caveat: the floor records only the first path glob that matches each file in each category, so later globs are undercounted here.
-- **Critical:** of the 36 labeled floor-high PRs, none was labeled critical. The one floor-critical PR, career-ops-client#31, is a false positive: data-integrity critical pattern 1 matched the word "truncate" in prose.
+- **Critical:** of the 36 labeled floor-high PRs, none was labeled critical. The one floor-critical PR, career-ops-client#31, was a false positive: data-integrity critical pattern 1 matched the word "truncate" in prose. After the narrowing, no PR in the set is floor-critical.
+- **After the narrowing:** recall stayed at 24 of 25. The remaining false positives are led by `**/AGENTS.md` (4), then `**/*session*.*` on source files and auth pattern 3 (2 each).
 
-Not measured: judge tiers and confidence (no worker-risk run), floor-high PRs outside the sample (62), and the user's own labels.
+Not measured: judge tiers and confidence (no worker-risk run), floor-high PRs outside the sample (58), and the user's own labels.
 
 Pattern changes: the global policy goes from version 1 to 2. Every change is an addition; nothing was lowered or removed. Each has a test in `tests/test_review_policy.py` (`BacktestPatternTest`).
 
@@ -252,12 +258,17 @@ Pattern changes: the global policy goes from version 1 to 2. Every change is an 
 - `auth` path `**/*signature*.*`, for request-signing code and tests. In this set it matched only the PR it was added for.
 - `payments` paths `**/billing/**` and `**/payments/**`. A glob like `**/*billing*` matches file names only, so code inside a `billing/` folder was missed. These two closed no labeled miss and added one false positive, so the user may veto them.
 
-Proposed to the user and not applied, because each would narrow a floor:
+Narrowing, applied with the user's OK (policy version 3; tests in `NotInTestsTest`):
 
-1. Tighten data-integrity critical pattern 1 to `truncate table` or `truncate <name>;`.
-2. Stop data-integrity pattern 3 from firing in test files.
-3. Decide whether AGENTS.md edits that weaken no gate should stay high.
-4. Stop the name globs `*secret*`, `*migration*`, `*pricing*` and `*session*` from matching test files.
+1. Data-integrity critical pattern 1 now needs SQL form: `truncate table <name>` or `truncate <name>;`.
+2. Data-integrity pattern 3 (`removeItem`/`rm -rf`) no longer fires in test files.
+3. The name globs `*migration*`, `*secret*`, `*pricing*` and `*session*` no longer match test files.
+
+Open:
+
+- Whether AGENTS.md edits that weaken no gate stay high.
+- Whether to keep `**/billing/**` and `**/payments/**`.
+- career-ops-client#44.
 
 Guard limits: the guard blocks factory roles' Edit and Write calls on `.agents/review-policy.json` and `policy/review-policy*.json`, and Bash redirects, rm/mv/cp-style verbs, `sed -i` and `git rm/mv/checkout/restore` on them. It cannot see every way a program writes a file (`python -c`, `git apply`). The backstop is that floors read the policy from the PR's base side, and a change to a policy file is itself in the `review-policy` category (floor high).
 
