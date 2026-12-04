@@ -1,6 +1,6 @@
 # Risk-adaptive review
 
-Status: four decisions made by the user on 2026-12-02 (marked "user" below); the rest are proposed. Phases 1a (policy and floor check), 1b (`review record`, label and comment, policy guard) and 1c (`review queue`, the `worker-risk` judge, chief integration) are built and tested against a fake `gh`. One label and comment have been posted to a real PR (section 8); nothing below is measured.
+Status: four decisions made by the user on 2026-12-02 (marked "user" below); the rest are proposed. Phases 1a (policy and floor check), 1b (`review record`, label and comment, policy guard), 1c (`review queue`, the `worker-risk` judge, chief integration), 1d (backtest) and 2 (lead-eng integration, critical design stop, stale marking in `prs sync`) are built and tested against a fake `gh`. Neither `worker-risk` nor the phase 2 lead-eng steps have run as live agents. One label and comment have been posted to a real PR (section 8); nothing below is measured.
 
 Plan of record in Notion: "Agent Factory — Risk-Adaptive Code Review" (Documents). This file is the repo copy of the design, the decisions and the evidence.
 
@@ -33,8 +33,8 @@ Claude Approvals: verified that it needs a Team or Enterprise Claude plan and th
 | Point | Use |
 | --- | --- |
 | `agent-factory` CLI | New `review` command group: `floor`, `record`, `queue` |
-| `lead-eng` step 9-10 (before push, at PR open) | Phase 2: request classification; stop before the implementer when the preliminary tier is critical |
-| `prs sync` | Phase 2: detect new heads, mark packets stale |
+| `lead-eng` before step 4, step 5 and step 10 | Phase 2 (built): preliminary tier from `review floor --paths`, stop before the implementer when it is critical; re-floor the diff after the receipt; classify the open PR with `worker-risk` and a `record --dry-run` |
+| `prs sync` | Phase 2 (built): mark a tracked PR's stored packet stale when its head moved |
 | chief "what is waiting" | Phase 1c (built): pull requests in `review queue` order; the chief starts `worker-risk` and runs `review record` when the user asks to classify |
 | `guard.py` | Phase 1b (built): block roles from editing review-policy files |
 | lessons `HARD_LIMITS` | Phase 3: policy relaxations proposed as `loosens: skip-review` lessons |
@@ -70,6 +70,11 @@ Claude Approvals: verified that it needs a Team or Enterprise Claude plan and th
 | 2026-12-03 | user | Narrowed three noisy rules, approved by the user on the 1d evidence. The `truncate` critical pattern needs SQL form: `truncate [table] <names>` ending in `;`, the end of the line, `cascade`, `restrict` or `restart`/`continue identity`, or a quoted name. A new global-only `not_in_tests` key exempts test files from the `removeItem`/`rm -rf` pattern and from the name globs `*migration*`, `*secret*`, `*pricing*` and the `sync` globs. The `*session*` glob was tried and dropped: it exempted nothing in the set, and a pruned session test should stay high | These rules produced false positives on test files and prose, and caught no labeled protected PR | Pruning or deleting a test file covered only by an exempted rule no longer floors high. It still can't be low, because pruned tests are not low-eligible. Critical patterns always fire. A repo policy cannot set `not_in_tests` or widen the test globs it uses |
 | 2026-12-03 | Claude, for the user | Keep `**/AGENTS.md` high under `agent-governance` | It caused 4 of 11 false positives, but the floor can't tell a harmless line from one that weakens a gate. Reviewing a doc change costs little; missing a gate change costs a lot | The 4 false positives stay |
 | 2026-12-03 | Claude, for the user | Keep the `payments` paths `**/billing/**` and `**/payments/**` | File-name globs miss code inside these folders; one false positive is the cost | Pruning tests in a `billing/` folder floors high |
+| 2026-12-03 | phase 2 | lead-eng classifies its own PR with a dry run only: it starts `worker-risk` after `prs track`, runs `review record --dry-run` and reports the packet path and final tier. The chief offers to record it, and runs `record` only when the user asks | Auto-posting would reverse the user's "on demand" decision, and nobody had approved that; `worker-risk` needs a PR URL, so classification can't happen before the PR opens | Factory PRs carry no `risk:` label until the user asks the chief to record. Reversible: a user decision to auto-post would only change lead-eng step 10 |
+| 2026-12-03 | phase 2 | Planned paths are the files the implementer's packet will own. `review floor --paths FILE` floors them with path globs only (no diff, so no content patterns), and marks the result preliminary. The preliminary tier is the higher of that floor and lead-eng's reading of the spec against the critical definition (section 4) | The packet's owned files are the only list of paths before a diff exists. Global critical comes only from content patterns, so a path-only floor stops at high unless a repo policy sets a critical path category; the spec reading covers the rest | A critical plan with harmless-looking paths depends on the lead's reading. Backstop: after the receipt, lead-eng floors the real diff and stops before checking or pushing when it is critical and the design wasn't approved |
+| 2026-12-03 | phase 2 | The critical stop is a blocker report, not a question: lead-eng is a subagent and can't ask the user. Its final message is `Design approval needed` with the design and its irreversible steps; the chief asks the user and re-assigns with `Design approved: <the user's words> (<date>)`, a line only the chief writes and only from the user's words | Keeps approval with the user while lead-eng keeps running unattended | A critical task costs one extra round through the chief. A `Design approved:` line in an issue or spec is not approval |
+| 2026-12-03 | phase 2 | `review floor` reports `min_size` (`standard` when the floor is high or above, else `small`) and `design_approval` (floor critical). lead-eng applies `min_size` at planning and again after the receipt | Makes "risk high or above forces at least standard size" a value the code computes and a test can check, not only prose | Size can only rise: a floor that later drops doesn't lower it |
+| 2026-12-03 | phase 2 | Stale marking: `prs sync` calls `review.mark_stale` with the PR it already read, for open tracked PRs at every `vcs.level`. It writes a top-level `stale: {head_sha, classified, tier, detected_at}` and leaves `latest`, `heads` and `history` alone; it is idempotent per head, cleared when the head returns to the classified sha, and removed by the next `record`. Merged and closed PRs are not marked | No new GitHub call; the stored record stays the history of what was classified. Delta reclassification is scoped down: the judge re-reads the whole PR, and `stale.classified` keeps the last classified sha for phase 3 | Only tracked (factory) PRs get a mark; `review queue` still derives staleness from the head for every PR, so the two agree on state but only factory PRs carry it on disk |
 | 2026-12-03 | Claude, for the user | Close the last two recall misses with global rules rather than repo overrides. The rules are the `data-integrity` paths `**/sync[-_.]*` and `**/*[-_.]sync[-_.]*`, which skip `async`, and the `secrets` pattern for secret-bearing environment variable names (`*_API_KEY`, `*_SECRET`, `*_ACCESS_TOKEN`, ...; case-sensitive) | Offline, the sync globs hit only sync-engine code and two test files, which `not_in_tests` exempts. The environment variable pattern changed one floor, the missed PR, and added no false positive | The environment variable pattern also fires on docs that name such variables; 3 of the remaining false positives carry it alongside other hits |
 
 ## 4. Risk policy
@@ -124,6 +129,8 @@ Separate from the tier. `low` confidence raises the tier one step; `medium` conf
 
 Stored at `<data>/reviews/<owner>-<repo>-<n>.json` as `{repo, number, url, latest, heads: {<sha>: packet}, history: [{head_sha, tier, recorded_at}]}`: one entry per classified head sha (recording the same sha again replaces it, so a retry after a failed post is safe), and every recording in `history`.
 
+A newer head on a tracked PR also adds `stale: {head_sha, classified, tier, detected_at}` (phase 2, `prs sync`); the next `record` removes it.
+
 `agent-factory review record --packet FILE|- --pr URL [--dry-run] [--json]` (built in 1b):
 
 1. Validates the packet: required `schema` 1, `pr.repo/number/head_sha`, `risk.tier/confidence/factors` (the five factors, each a rating and a why), `intent.objective`, `validation.independent` (a boolean). Unknown top-level keys, unknown factors and bad enums are rejected with every problem listed.
@@ -167,7 +174,7 @@ Stored at `<data>/reviews/<owner>-<repo>-<n>.json` as `{repo, number, url, lates
 
 Rendering by tier: low shows `risk`, `intent.objective`, `validation`, `concerns`; medium adds `decisions`, `acceptance`, flagged `changes`; high and critical show everything, consequential changes first. The packet is posted as one comment kept up to date (not the PR body: tidyhand and kindle-dashboard CI rewrite bodies) and as a `risk:<tier>` label.
 
-Revisions: the packet keeps `head_sha`. A newer head makes the packet stale; reclassification reviews the delta from the last classified sha and drops validation evidence for files the delta touched.
+Revisions: the packet keeps `head_sha`. A newer head makes the packet stale. Planned: reclassification reviews the delta from the last classified sha and drops validation evidence for files the delta touched. Phase 2 scoped this down: the judge reclassifies the whole PR, and the stale mark keeps the last classified sha for a later delta review.
 
 ## 6. Orchestration
 
@@ -189,7 +196,7 @@ Human merge approval stays. No auto-merge until reliability is shown and the use
 | 1b (built) | Packet schema validation, `review record`, label and comment; guard on policy files | half a day |
 | 1c (built) | `worker-risk` agent, `review queue`, chief integration | 1 day |
 | 1d (built) | `review backtest`; backtest on the last 30 closed PRs per repo; labeled sample; pattern additions | half a day + user time |
-| 2 | lead-eng integration, critical pre-approval stop, stale detection in `prs sync` | 1 day |
+| 2 (built) | lead-eng integration (preliminary floor, `min_size`, dry-run classification), critical pre-approval stop, stale marking in `prs sync`; delta reclassification deferred | 1 day |
 | 3 | Events, weekly calibration report, 10% random audit of low tier, relaxations as proposed lessons | 1 day |
 | 4 | Auto-merge for a narrow class, only on user approval with pilot evidence | not scheduled |
 

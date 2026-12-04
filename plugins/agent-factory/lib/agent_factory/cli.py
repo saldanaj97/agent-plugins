@@ -739,7 +739,8 @@ def build_parser():
     prs_.add_parser("list")
     x = prs_.add_parser("sync", help="record merges, closes and the user's new comments as pr_outcome events "
                                     "(below vcs.level factory-prs only the merge or close), and mark the "
-                                    "queue items a merged PR resolves as done")
+                                    "queue items a merged PR resolves as done; mark an open PR's review packet stale "
+                                    "when its head moved")
     x.add_argument("--project", help="only this project's pull requests")
 
     rv = sub.add_parser("review", help="risk-adaptive review (docs/risk-review.md)")
