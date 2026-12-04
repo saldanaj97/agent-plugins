@@ -357,3 +357,43 @@ class PreliminaryFloorTest(FactoryTestCase):
         r = self.cli("review", "floor", "--paths", "plan.txt", "--diff", "plan.txt", cwd=root, check=False)
         self.assertEqual(r.returncode, 1)
         self.assertIn("exactly one", r.stderr)
+
+
+class SizeExemptTest(FactoryTestCase):
+    """2026-12-04 (user): Markdown and .claude/ files never force a checker; CI workflows do."""
+
+    def test_agent_instructions_stay_high_but_force_no_size(self):
+        r = review.floor_report(diff_for("AGENTS.md", ["- New rule."]))
+        self.assertEqual((r["floor"], r["min_size"]), ("high", "small"))
+        self.assertIn("don't count", review.format_floor(r))
+
+    def test_claude_folder_forces_no_size(self):
+        for path in (".claude/settings.json", "apps/web/.claude/hooks/check.sh"):
+            r = review.floor_report(diff_for(path, ["x"]))
+            self.assertEqual((r["floor"], r["min_size"]), ("high", "small"), path)
+
+    def test_ci_workflow_forces_standard(self):
+        r = review.floor_report(diff_for(".github/workflows/ci.yml", ["on: push"]))
+        self.assertEqual((r["floor"], r["min_size"]), ("high", "standard"))
+
+    def test_mixed_change_sizes_on_the_other_files(self):
+        low = diff_for("AGENTS.md", ["x"]) + diff_for("docs/guide.txt", ["x"])
+        self.assertEqual(review.floor_report(low)["min_size"], "small")
+        high = diff_for("AGENTS.md", ["x"]) + diff_for("src/auth/login.ts", ["x"])
+        self.assertEqual(review.floor_report(high)["min_size"], "standard")
+
+    def test_rename_out_of_code_still_counts(self):
+        d = ("diff --git a/src/auth/token.ts b/docs/token.md\nsimilarity index 90%\n"
+             "rename from src/auth/token.ts\nrename to docs/token.md\n")
+        self.assertEqual(review.floor_report(d)["min_size"], "standard")
+
+    def test_planned_markdown_and_claude_paths_force_no_size(self):
+        r = review.floor_report(None, planned=["AGENTS.md", ".claude/"])
+        self.assertEqual((r["floor"], r["min_size"]), ("high", "small"))
+        r = review.floor_report(None, planned=["AGENTS.md", ".github/workflows/"])
+        self.assertEqual(r["min_size"], "standard")
+
+    def test_critical_markdown_still_needs_design_approval(self):
+        r = review.floor_report(diff_for("docs/runbook.md", ["DROP TABLE accounts;"]))
+        self.assertTrue(r["design_approval"])
+        self.assertEqual(r["min_size"], "small")

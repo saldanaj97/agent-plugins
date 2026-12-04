@@ -77,9 +77,26 @@ def pr_source(url, gh=None):
     return diff, text, where, info
 
 
+# Files whose risk never forces a checking worker (the user's decision, 2026-12-04): Markdown anywhere,
+# agent instructions included, and anything under .claude/. Their risk tier is unchanged; only size.
+SIZE_EXEMPT = ("*.md", "**/.claude/**")
+
+
 def min_size(tier):
     """The smallest lead-eng size a tier allows: risk high or above forces at least standard (section 3)."""
     return "standard" if rp.rank(tier) >= rp.rank("high") else "small"
+
+
+def size_exempt(path) -> bool:
+    return any(rp.path_matches(path, g) for g in SIZE_EXEMPT)
+
+
+def _size_floor(files, policy):
+    """The floor of the files that can force a size: every file but the size-exempt ones."""
+    # A rename counts as exempt only when both its old and new paths are.
+    rest = [f for f in files
+            if not all(size_exempt(p) for p in (f["path"], f.get("old_path")) if p)]
+    return rp.floor_files(rest, policy)["floor"] if rest else "low"
 
 
 def floor_report(diff_text, repo_policy_text=None, repo_policy_where=None, global_path=None, planned=None):
@@ -91,14 +108,16 @@ def floor_report(diff_text, repo_policy_text=None, repo_policy_where=None, globa
     if planned is not None:
         files = rp.planned_files(planned)
         out = rp.floor_files(files, policy)
+        sized = _size_floor(files, policy)
         out["files"] = sum(1 for f in files if not f["planned_probe"])
         out["paths"] = [f["path"] for f in files if not f["planned_probe"]]
         out["prior"] = rp.higher(out["prior"], "medium")  # nothing is validated or low-eligible before a diff
         out["low_eligible"] = False
     else:
         out = rp.floor(diff_text, policy)
+        sized = _size_floor(rp.parse_diff(diff_text), policy)
     out["preliminary"] = planned is not None
-    out["min_size"] = min_size(out["floor"])
+    out["min_size"] = min_size(sized)
     out["design_approval"] = out["floor"] == "critical"
     out["policy"] = {"global_version": policy["version"], "repo_policy": repo_policy_where}
     out["warnings"] = warnings
@@ -128,7 +147,8 @@ def format_floor(r) -> str:
     lines = [f"{head}: {r['floor']}  prior: {r['prior']}  categories: {cats}",
              f"{r['files']} files  +{r['additions']} -{r['deletions']}"
              + ("  (large)" if r["large"] else "") + ("  (all files low-eligible)" if r["low_eligible"] else ""),
-             f"min size: {r['min_size']}"
+             f"min size: {r['min_size']}" + ("  (Markdown and .claude/ files don't count)"
+                                               if r["min_size"] != min_size(r["floor"]) else "")
              + ("  design approval required before implementation" if r["design_approval"] else "")]
     for c in r["categories"]:
         ev = "; ".join(

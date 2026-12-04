@@ -126,7 +126,9 @@ class LeadEngRiskTest(FactoryTestCase):
         self.assertIn("--policy-ref <base branch>", self.section("Risk before the implementer"))
 
     def test_docs_exemption_yields_to_min_size(self):
-        self.assertIn("This doesn't apply when `min_size` is `standard`", self.section("Size the work"))
+        size = self.section("Size the work")
+        self.assertIn("This doesn't apply when `min_size` is `standard`", size)
+        self.assertIn("anything under `.claude/` never raise `min_size`", size)
 
     def test_correction_round_refloors_the_diff(self):
         self.assertIn("run the diff floor of step 5 again", self.section("How to run an assignment"))
