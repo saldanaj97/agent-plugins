@@ -311,6 +311,19 @@ class PreliminaryFloorTest(FactoryTestCase):
         files = rp.planned_files(["# planned", "", "./src/a.py", "/src/a.py", "src/b.py "])
         self.assertEqual([f["path"] for f in files], ["src/a.py", "src/b.py"])
 
+    def test_planned_folders_match_folder_globs(self):
+        for entry in ("src/auth/", "src/auth", ".github/workflows/"):
+            self.assertEqual(review.floor_report(None, planned=[entry])["floor"], "high", entry)
+        r = review.floor_report(None, planned=["src/auth/"])
+        self.assertEqual((r["files"], r["paths"]), (0, []))
+        r = review.floor_report(None, planned=["src/auth", "docs/a.md"])
+        self.assertEqual((r["files"], r["paths"]), (2, ["src/auth", "docs/a.md"]))
+
+    def test_planned_globs_are_refused(self):
+        for entry in ("src/**", "src/*.ts", "src/file?.py"):
+            with self.assertRaises(AFError, msg=entry):
+                rp.planned_files([entry])
+
     def test_no_planned_paths_fails_closed(self):
         with self.assertRaises(AFError):
             rp.planned_files(["", "# nothing"])

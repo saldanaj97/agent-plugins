@@ -89,7 +89,10 @@ def floor_report(diff_text, repo_policy_text=None, repo_policy_where=None, globa
     repo_doc = rp.parse_policy(repo_policy_text, repo_policy_where or "repo policy") if repo_policy_text else None
     policy, warnings = rp.merge(g, repo_doc)
     if planned is not None:
-        out = rp.floor_files(rp.planned_files(planned), policy)
+        files = rp.planned_files(planned)
+        out = rp.floor_files(files, policy)
+        out["files"] = sum(1 for f in files if not f["planned_probe"])
+        out["paths"] = [f["path"] for f in files if not f["planned_probe"]]
         out["prior"] = rp.higher(out["prior"], "medium")  # nothing is validated or low-eligible before a diff
         out["low_eligible"] = False
     else:
@@ -285,22 +288,22 @@ def mark_stale(repo, number, head_sha, now=None):
     if not head or not f.exists():
         return None
     with locked(paths.lock_file()):
-        doc = read_json(f, None)
-        if not isinstance(doc, dict) or not doc.get("latest"):
+        # The same state the queue shows: an unclassified record (no valid tier) is never marked.
+        state, tier, latest = stored_state(repo, number, head)
+        if state == "unclassified":
             return None
-        latest = str(doc["latest"]).lower()
+        doc = read_json(f, None)
         mark = doc.get("stale") if isinstance(doc.get("stale"), dict) else None
-        if head == latest:
+        if state == "classified":
             if mark is None:
                 return None
             doc.pop("stale", None)
             write_json(f, doc)
-            return {"action": "cleared", "classified": latest}
+            return {"action": "cleared", "classified": latest.lower()}
         if mark and str(mark.get("head_sha") or "").lower() == head:
             return None
-        entry = (doc.get("heads") or {}).get(doc["latest"]) if isinstance(doc.get("heads"), dict) else None
-        tier = ((entry or {}).get("risk") or {}).get("tier") if isinstance(entry, dict) else None
-        doc["stale"] = {"head_sha": head, "classified": latest, "tier": tier, "detected_at": now or now_iso()}
+        doc["stale"] = {"head_sha": head, "classified": latest.lower(), "tier": tier,
+                        "detected_at": now or now_iso()}
         write_json(f, doc)
         return {"action": "marked", **doc["stale"]}
 

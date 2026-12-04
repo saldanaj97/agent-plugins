@@ -228,6 +228,13 @@ class ReviewStaleSyncTest(FactoryTestCase):
         self.run_sync({"48": pr_json(state="open", merged=False, sha=self.NEWER)})
         self.assertEqual(self.doc(48)["stale"]["head_sha"], self.NEWER)
 
+    def test_record_without_a_valid_tier_is_not_marked(self):
+        from agent_factory import review
+        self.classify(51, tier="bogus")
+        self.assertIsNone(review.mark_stale("o/r", 51, self.NEWER))
+        self.assertNotIn("stale", self.doc(51))
+        self.assertEqual(review.stored_state("o/r", 51, self.NEWER)[0], "unclassified")
+
     def test_record_clears_the_mark(self):
         from agent_factory import review
         self.classify(49)
