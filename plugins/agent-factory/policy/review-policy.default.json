@@ -1,18 +1,18 @@
 {
-  "version": 1,
+  "version": 2,
   "note": "Global review-risk floors. A repository's .agents/review-policy.json may add categories, add paths and patterns, raise floors and add low_eligible paths; it can never lower a floor here. paths are globs on changed files (** spans folders; a glob without / matches the file name anywhere). patterns are case-insensitive regexes on added lines; critical_patterns make the category critical. low_eligible_add_only paths (tests) count as low-eligible only when the change removes no lines from them: pruning or rewriting tests weakens validation. See docs/risk-review.md.",
   "categories": {
     "auth": {
       "label": "Authentication and authorization",
       "floor": "high",
-      "paths": ["**/auth/**", "**/authn/**", "**/authz/**", "**/*auth.*", "**/auth[-_.]*", "**/*[-_]auth[-_.]*", "**/middleware.ts", "**/middleware.js", "**/*session*.*", "**/*permission*.*", "**/*rbac*.*", "**/*oauth*.*", "**/*login*.*", "**/*.entitlements", "**/*keychain*.*"],
+      "paths": ["**/auth/**", "**/authn/**", "**/authz/**", "**/*auth.*", "**/auth[-_.]*", "**/*[-_]auth[-_.]*", "**/middleware.ts", "**/middleware.js", "**/*session*.*", "**/*permission*.*", "**/*rbac*.*", "**/*oauth*.*", "**/*login*.*", "**/*.entitlements", "**/*keychain*.*", "**/*signature*.*"],
       "patterns": ["\\b(jwt|oauth2?|openid|saml)\\b", "\\bverify(token|signature|jwt)\\b", "\\bauthorization\\s*:", "\\b(clerk|nextauth|supabase\\.auth|getserversession|currentuser)\\b", "\\bsecitem(add|update|delete|copymatching)\\b"]
     },
     "security-privacy": {
       "label": "Security and privacy",
       "floor": "high",
-      "paths": ["**/security/**", "**/*crypto*.*", "**/*encrypt*.*", "**/*sanitiz*.*", "**/*csrf*.*", "**/*cors*.*", "**/*privacy*.*", "**/PrivacyInfo.xcprivacy"],
-      "patterns": ["\\bdangerouslysetinnerhtml\\b", "\\beval\\s*\\(", "\\binnerhtml\\s*=", "\\baccess-control-allow-origin\\b", "content-security-policy", "\\bservice[_-]?role\\b", "\\brow level security\\b|\\benable rls\\b|\\bdisable rls\\b", "rejectunauthorized\\s*:\\s*false|verify\\s*=\\s*false", "\\bcreatecipher(iv)?\\b|\\bcryptokit\\b"]
+      "paths": ["**/security/**", "**/*crypto*.*", "**/*encrypt*.*", "**/*sanitiz*.*", "**/*csrf*.*", "**/*cors*.*", "**/*privacy*.*", "**/PrivacyInfo.xcprivacy", "**/rls[-_.]*", "**/*[-_.]rls[-_.]*"],
+      "patterns": ["\\bdangerouslysetinnerhtml\\b", "\\beval\\s*\\(", "\\binnerhtml\\s*=", "\\baccess-control-allow-origin\\b", "content-security-policy", "\\bservice[_-]?role\\b", "\\brow level security\\b|\\benable rls\\b|\\bdisable rls\\b", "rejectunauthorized\\s*:\\s*false|verify\\s*=\\s*false", "\\bcreatecipher(iv)?\\b|\\bcryptokit\\b", "\\bchmod\\s+0?[67]00\\b"]
     },
     "secrets": {
       "label": "Secrets and encryption keys",
@@ -31,13 +31,13 @@
     "payments": {
       "label": "Payments and billing",
       "floor": "high",
-      "paths": ["**/*billing*", "**/*payment*", "**/*stripe*", "**/*checkout*", "**/*subscription*", "**/*invoice*", "**/*pricing*", "**/*.storekit"],
+      "paths": ["**/*billing*", "**/*payment*", "**/*stripe*", "**/*checkout*", "**/*subscription*", "**/*invoice*", "**/*pricing*", "**/*.storekit", "**/billing/**", "**/payments/**"],
       "patterns": ["\\bstripe\\b", "\\bstorekit\\b", "\\bproduct\\.purchase\\b|\\btransaction\\.updates\\b", "\\b(price|prod)_[a-z0-9]{10,}\\b"]
     },
     "prod-infra": {
       "label": "Production infrastructure and deployment",
       "floor": "high",
-      "paths": [".github/workflows/**", ".circleci/**", "**/Dockerfile", "**/docker-compose*.yml", "**/*.tf", "**/*.tfvars", "**/wrangler.toml", "**/wrangler.json", "**/wrangler.jsonc", "**/vercel.json", "**/netlify.toml", "**/fly.toml", "**/cloudbuild*.yaml", "**/k8s/**", "**/helm/**", "**/ci_scripts/**", "**/fastlane/**", "**/deploy/**", "**/infra/**"],
+      "paths": [".github/workflows/**", ".circleci/**", "**/Dockerfile", "**/docker-compose*.yml", "**/*.tf", "**/*.tfvars", "**/wrangler.toml", "**/wrangler.json", "**/wrangler.jsonc", "**/vercel.json", "**/netlify.toml", "**/fly.toml", "**/cloudbuild*.yaml", "**/k8s/**", "**/helm/**", "**/ci_scripts/**", "**/fastlane/**", "**/deploy/**", "**/infra/**", "**/upstart/**", "**/systemd/**", "**/*.service", "**/LaunchAgents/**", "**/LaunchDaemons/**"],
       "patterns": ["\\bgcloud\\s+run\\s+deploy\\b", "\\bwrangler\\s+deploy\\b", "\\bvercel\\s+(deploy\\s+)?--prod\\b", "\\bterraform\\s+apply\\b"]
     },
     "breaking-interface": {

@@ -116,6 +116,38 @@ class FloorTest(FactoryTestCase):
         self.assertIn("agent-governance", [c["id"] for c in r["categories"]])
 
 
+class BacktestPatternTest(FactoryTestCase):
+    """Patterns added after the phase 1d backtest (docs/risk-review.md section 8): each closed a recall miss."""
+
+    def cats(self, d):
+        r = rp.floor(d, policy()[0])
+        return r["floor"], [c["id"] for c in r["categories"]]
+
+    def test_deleting_rls_tests_is_security(self):
+        for path in ("tests/db/rls-tenant.spec.ts", "tests/api/items.list.rls.spec.ts", "tests/rls_policies.spec.ts"):
+            self.assertEqual(self.cats(diff_for(path, [], removed=4)), ("high", ["security-privacy"]), path)
+        for path in ("src/lib/urls.ts", "src/controls.tsx"):
+            self.assertEqual(self.cats(diff_for(path, ["x"]))[0], "low", path)
+
+    def test_restrictive_chmod_is_security(self):
+        self.assertIn("security-privacy", self.cats(diff_for("device/README.md", ["then `chmod 600` it"]))[1])
+        self.assertIn("security-privacy", self.cats(diff_for("setup.sh", ["chmod 0700 ~/.ssh"]))[1])
+        self.assertEqual(self.cats(diff_for("setup.sh", ["chmod 644 index.html", "chmod 6000 x"]))[0], "low")
+
+    def test_boot_and_service_jobs_are_prod_infra(self):
+        for path in ("device/upstart/app.conf", "ops/systemd/app.conf", "ops/worker.service",
+                     "Library/LaunchAgents/com.example.job.plist", "mac/LaunchDaemons/com.example.d.plist"):
+            self.assertEqual(self.cats(diff_for(path, ["x"])), ("high", ["prod-infra"]), path)
+
+    def test_billing_folder_is_payments(self):
+        self.assertIn("payments", self.cats(diff_for("src/features/billing/spend-guard.ts", ["x"]))[1])
+        self.assertIn("payments", self.cats(diff_for("app/payments/refund.ts", ["x"]))[1])
+
+    def test_request_signature_files_are_auth(self):
+        self.assertEqual(self.cats(diff_for("tests/http/signature.spec.ts", [], removed=6)), ("high", ["auth"]))
+        self.assertIn("auth", self.cats(diff_for("src/webhookSignature.ts", ["x"]))[1])
+
+
 class RepoPolicyTest(FactoryTestCase):
     def test_repo_policy_can_add_a_category_and_raise_a_floor(self):
         repo = {"categories": {
