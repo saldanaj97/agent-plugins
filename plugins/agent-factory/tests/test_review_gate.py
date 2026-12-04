@@ -279,6 +279,16 @@ class GuardMergeTest(GuardTestCase):
             with self.subTest(cmd=cmd):
                 self.assertAllowed(self.bash("lead-eng", cmd))
 
+    def test_no_role_writes_what_the_gate_trusts(self):
+        for rel in ("reviews/o-r-12.json", "state/prs.json", "projects/k/project.json"):
+            f = self.data / rel
+            with self.subTest(f=rel):
+                self.assertBlocked(self.call("lead-eng", "Write", {"file_path": str(f), "content": "{}"}))
+                self.assertBlocked(self.bash("lead-eng", f"echo x > {f}"))
+        self.assertBlocked(self.bash("lead-eng", "S=set; agent-factory project $S auto_merge=medium"))
+        self.assertBlocked(self.bash("lead-eng", "agent-factory project init --name x"))
+        self.assertAllowed(self.bash("lead-eng", "agent-factory project show --json"))
+
     def test_mentioning_the_ticket_folder_is_fine(self):
         for cmd in ("grep -rn merge-tickets plugins/agent-factory", "git commit -m 'fix: merge-tickets name'"):
             with self.subTest(cmd=cmd):

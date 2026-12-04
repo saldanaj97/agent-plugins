@@ -106,7 +106,9 @@ class Lessons:
         return any(c == r or c.startswith(r + os.sep) for c in cands for r in self.roots)
 
     def tickets(self, path, cwd):
-        """True for the merge-ticket folder, a path in it, or a folder above it inside the data folder."""
+        """True for what the merge gate trusts: merge tickets and the factory's PR list (state),
+        stored classifications (reviews), a project's project.json (auto_merge), or a folder above them
+        inside the data folder. Only the CLI writes these."""
         if not path:
             return False
         full = self.expand(path, cwd)
@@ -117,8 +119,14 @@ class Lessons:
             pass
         for cand in cands:
             for root in self.roots:
-                t = os.path.join(root, "state", "merge-tickets")
-                if cand == t or cand.startswith(t + os.sep) or cand in (root, os.path.join(root, "state")):
+                for t in (os.path.join(root, "state", "merge-tickets"), os.path.join(root, "reviews")):
+                    if cand == t or cand.startswith(t + os.sep):
+                        return True
+                if cand in (root, os.path.join(root, "state"), os.path.join(root, "projects"),
+                            os.path.join(root, "state", "prs.json")):
+                    return True
+                proj = os.path.join(root, "projects") + os.sep
+                if cand.startswith(proj) and os.path.basename(cand) == "project.json":
                     return True
         return False
 
@@ -537,9 +545,15 @@ def check_bash(role, command, cwd, lessons):
         # Settings and the merge gate must be literal commands: a variable, substitution or eval could
         # spell auto_merge, and an environment override (PATH=, AGENT_FACTORY_DATA=, GH_*) could feed the
         # gate a fake gh or another data folder and so forge a ticket.
-        # Globs and braces count too: `auto_m*=medium` or `{auto_merge=medium,}` expand to auto_merge.
-        if re.search(r"\bproject\s+set\b", bare) and re.search(r"[$`*?\[\]{}~]|\beval\b", command):
-            block("change project settings with a plain command, no variables, substitutions or patterns.")
+        # Roles only read projects (project show or list). Any other project command, or a subcommand
+        # spelled with a variable, substitution or pattern, is blocked: settings such as auto_merge are
+        # the user's, and a denylist of spellings can always be dodged.
+        for m in re.finditer(r"agent[-_]factory\S*\s+(\S+)(?:\s+(\S+))?", bare):
+            first, second = m.group(1), m.group(2) or ""
+            if re.search(r"[$`*?\[\]{}~]", first) or (first == "project" and re.search(r"[$`*?\[\]{}~]", second)):
+                block("run agent-factory commands as plain words, no variables, substitutions or patterns.")
+            if first == "project" and second not in ("show", "list", "--help", "-h"):
+                block("project settings are the user's; roles only run project show or list. Ask the main session.")
         unquoted = re.sub(r"'[^']*'|\"[^\"]*\"", "", command)  # PR text may mention VAR= or env
         if re.search(r"\breview\s+gate\b", bare) and (
                 re.search(r"[$`]|\beval\b", command) or re.search(r"\benv\b", unquoted)
@@ -581,7 +595,8 @@ def check_bash(role, command, cwd, lessons):
         block(POLICY_REASON)
 
 
-TICKET_REASON = ("merge tickets are written only by `agent-factory review gate`; run the gate instead.")
+TICKET_REASON = ("merge tickets, stored classifications, the PR list and project settings are written only "
+                 "by the agent-factory CLI; run its commands instead.")
 POINTER_REASON = "the data-folder pointer is set by the factory's SessionStart hook from the user's settings; leave it alone."
 POLICY_REASON = "review policy files are the user's to change; describe the change you want and ask the main session."
 
