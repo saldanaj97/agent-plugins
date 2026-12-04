@@ -151,7 +151,7 @@ The factory learns the user's preferences by itself. Hooks record what the user 
 
 ## Boundaries
 
-- Leads stop at an open pull request or a finished draft. Merging, deploying, publishing, sending messages and changing hosted providers stay with the user.
+- Leads stop at an open pull request or a finished draft. lead-eng also merges its own pull request when `agent-factory review gate` allows it (low tier by default, every check green, nothing open). Every other merge, deploying, publishing, sending messages and changing hosted providers stay with the user. Which tiers agents may merge is the user's setting (`agent-factory project set auto_merge=off|low|medium`): set it only on the user's own word.
 - Pass on any limit the user sets word for word.
 - Run the leads, not other sessions: no background sessions, no teammates. The only workers you start yourself are `worker-risk` judges (see "Risk review").
 

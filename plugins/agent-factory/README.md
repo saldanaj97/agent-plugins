@@ -1,6 +1,6 @@
 # agent-factory
 
-A software factory for Claude Code. You talk to a chief in a normal session; the chief hands work to leads, and leads hand parts of it to workers. Work stops at an open pull request or a finished draft: you merge, publish and deploy. Along the way the factory learns your preferences and applies them the next time.
+A software factory for Claude Code. You talk to a chief in a normal session; the chief hands work to leads, and leads hand parts of it to workers. Work stops at an open pull request or a finished draft, except that lead-eng merges its own low-risk pull requests when the merge gate allows it: you merge the rest, publish and deploy. Along the way the factory learns your preferences and applies them the next time.
 
 It runs wherever Claude Code loads plugins: the terminal, the desktop app and VS Code.
 
@@ -158,7 +158,7 @@ The session-start nudge to run the brain follows the same setting. `agent-factor
 | `/agent-factory:brain` | Lists lessons; accept, edit or forget them |
 | `/agent-factory:learn` | Runs the brain now on pending signals |
 
-Only your own session can accept or forget a lesson on your word. A hook blocks factory roles from doing it, from turning version control learning on or off, from editing lesson files, from force-pushing and from merging pull requests. Only lead-eng may push and open pull requests.
+Only your own session can accept or forget a lesson on your word. A hook blocks factory roles from doing it, from turning version control learning on or off, from editing lesson files, from force-pushing and from merging pull requests, except lead-eng's ticketed merge through `review gate`. Only lead-eng may push and open pull requests.
 
 Each implementer works in its own git worktree under `.claude/worktrees/`. At the start of each assignment, lead-eng runs `agent-factory worktrees clean`, which removes earlier implementers' worktrees once their work is merged. It touches only worktrees Claude Code created for subagents, never ones you made with `claude --worktree` or `git worktree add`. It skips any worktree that is locked or holds uncommitted files, never forces a removal and leaves branches alone.
 
@@ -244,7 +244,7 @@ The plugin puts `agent-factory` on the Bash tool's PATH, so roles and your sessi
 | `context --role <role>` | The lesson text a role receives when it starts |
 | `queue list\|show\|add\|done` | The review queue |
 | `prs track\|list\|sync` | Pull requests the factory opened, and their outcome (below `factory-prs` sync reads only whether they were merged or closed); a merged pull request marks its `Resolves-Queue:` items done; an open one whose head moved past its risk classification gets its review packet marked stale |
-| `review floor\|record\|queue\|backtest\|sync\|calibrate\|audit\|relax` | Risk-adaptive review ([docs/risk-review.md](docs/risk-review.md)): `floor` gives the lowest risk tier a diff or pull request can get under the review policy, with the smallest size it allows (`min_size`) and whether the design needs approval first; `floor --paths FILE` gives a preliminary floor for planned paths before any diff exists; `record` checks a review packet, stores it and sets the PR's `risk:<tier>` label and review comment (`--dry-run` posts nothing); `queue` lists the open pull requests in registered repos by tier, then project, oldest first, and marks each classified, stale or unclassified (reads GitHub, writes nothing); `backtest` floors each registered repo's last closed pull requests from a local cache and compares them with your labels (reads GitHub, `--offline` makes no calls); `sync` reads each classified pull request once and records a person's change of its risk label (an override), its merge or close, and reverts and quick fixes after the merge found in the local clone; `calibrate` prints the weekly calibration report from those records (reads only); `audit` lists the low-tier pull requests in the 1-in-10 random audit and records each audit's result; `relax` files a policy relaxation as a proposed lesson, only with the evidence the design asks for |
+| `review floor\|record\|queue\|backtest\|sync\|calibrate\|audit\|gate\|relax` | Risk-adaptive review ([docs/risk-review.md](docs/risk-review.md)): `floor` gives the lowest risk tier a diff or pull request can get under the review policy, with the smallest size it allows (`min_size`) and whether the design needs approval first; `floor --paths FILE` gives a preliminary floor for planned paths before any diff exists; `record` checks a review packet, stores it and sets the PR's `risk:<tier>` label and review comment (`--dry-run` posts nothing); `queue` lists the open pull requests in registered repos by tier, then project, oldest first, and marks each classified, stale or unclassified (reads GitHub, writes nothing); `backtest` floors each registered repo's last closed pull requests from a local cache and compares them with your labels (reads GitHub, `--offline` makes no calls); `sync` reads each classified pull request once and records a person's change of its risk label (an override), its merge or close, and reverts and quick fixes after the merge found in the local clone; `calibrate` prints the weekly calibration report from those records (reads only); `audit` lists the low-tier pull requests in the 1-in-10 random audit and records each audit's result; `relax` files a policy relaxation as a proposed lesson, only with the evidence the design asks for |
 | `vcs sync\|handback\|show` | Learning from version control: read what is new, record a handback, show the project's setting |
 | `events pending` | Signals the brain hasn't read yet |
 | `worktrees clean` | Removes finished implementer worktrees |
@@ -264,7 +264,7 @@ The plugin puts `agent-factory` on the Bash tool's PATH, so roles and your sessi
 
 - Cloud sessions (Claude Code on the web, routines) don't load plugins, so the factory runs only on your machine.
 - Roles run with your session's permissions and sandbox. The factory's guard hook adds a few blocks but grants nothing; approve or deny tool use as you normally would.
-- The factory stops at a pull request or a draft. It never merges, publishes or deploys.
+- The factory stops at a pull request or a draft. It merges only its own pull requests that pass `review gate` (low tier by default; `project set auto_merge=off|low|medium` is yours to set), and never publishes or deploys.
 
 ## Update and uninstall
 
