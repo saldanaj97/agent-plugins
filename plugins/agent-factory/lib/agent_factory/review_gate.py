@@ -47,8 +47,9 @@ def tickets_dir():
 
 
 def ticket_file(repo, number):
+    # "--" can't occur in a GitHub owner, so owner--name--number names one PR only.
     owner, name = repo.lower().split("/", 1)
-    return tickets_dir() / f"{owner}-{name}-{int(number)}.json"
+    return tickets_dir() / f"{owner}--{name}--{int(number)}.json"
 
 
 def parse_url(url):
@@ -70,11 +71,14 @@ def project_mode(project):
 
 
 def medium_relaxed():
-    """True when the user accepted a relaxation for the medium tier (an active lesson)."""
+    """True when the user accepted a relaxation for the medium tier: an active user-scoped lesson that
+    loosens skip-review. Such a lesson starts proposed and only the user can make it active (lesson accept
+    and --by-user are blocked for factory roles), so a role can't grant itself medium by adding a lesson."""
     from . import lessons
     from .review_calibrate import RELAX_PREFIX
     tag = f"{RELAX_PREFIX} (medium):"
     return any(str(l.get("rule") or "").startswith(tag) and l.get("status") == "active"
+               and l.get("loosens") == "skip-review" and l.get("safety") and l.get("scope") == "user"
                for l in lessons.list_lessons(all_projects=True))
 
 
@@ -95,15 +99,18 @@ def _after(stamp, since):
 
 
 def tripwires(repo, since):
-    """Calibration failures in this repo since the user last set auto_merge: they stop agent merges."""
+    """Calibration failures in this repo since the user last set auto_merge: they stop agent merges.
+    A revert counts for a low-tier merge and for any merge an agent made through the gate."""
     from .review_calibrate import load_docs
     out = []
     for d in load_docs(repo):
         tag = f"{d.get('repo')}#{d.get('number')}"
-        if ((d.get("merge") or {}).get("tier_at_merge")) == "low":
+        m = d.get("merge") or {}
+        if m.get("tier_at_merge") == "low" or m.get("by_agent"):
             for e in d.get("escapes") or []:
                 if e.get("type") == "revert" and _after(e.get("detected_at"), since):
-                    out.append(f"{tag}: a low-tier merge was reverted")
+                    out.append(f"{tag}: a {m.get('tier_at_merge') or 'classified'}-tier merge"
+                               f"{' by an agent' if m.get('by_agent') else ''} was reverted")
         res = (d.get("audit") or {}).get("result") or {}
         if res.get("high_finding") and _after(res.get("recorded_at"), since):
             out.append(f"{tag}: its audit found a high finding")
@@ -112,8 +119,8 @@ def tripwires(repo, since):
 
 def _threads_resolved(gh, repo, number):
     owner, name = repo.split("/", 1)
-    got = json.loads(gh(["graphql", "-f", f"query={THREADS_QUERY}", "-F", f"owner={owner}",
-                         "-F", f"name={name}", "-F", f"number={number}"]))
+    got = json.loads(gh(["graphql", "-f", f"query={THREADS_QUERY}", "-f", f"owner={owner}",
+                         "-f", f"name={name}", "-F", f"number={number}"]))
     t = (((got.get("data") or {}).get("repository") or {}).get("pullRequest") or {}).get("reviewThreads") or {}
     nodes = t.get("nodes") or []
     if (t.get("totalCount") or 0) > len(nodes):

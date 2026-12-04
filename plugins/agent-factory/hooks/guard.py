@@ -515,9 +515,19 @@ def check_bash(role, command, cwd, lessons):
             block("turning version control learning on or off is the user's decision; ask the main session.")
         if re.search(r"\bproject\s+set\s+auto_merge\b", bare):
             block("which risk tiers agents may merge is the user's decision; ask the main session.")
+        # Settings and the merge gate must be literal commands: a variable, substitution or eval could
+        # spell auto_merge, and an environment override (PATH=, AGENT_FACTORY_DATA=, GH_*) could feed the
+        # gate a fake gh or another data folder and so forge a ticket.
+        if re.search(r"\bproject\s+set\b", bare) and re.search(r"[$`]|\beval\b", command):
+            block("change project settings with a plain command, no variables or substitutions.")
+        if re.search(r"\breview\s+gate\b", bare) and (
+                re.search(r"[$`]|\beval\b|\benv\b", command)
+                or re.search(r"(^|[\s;&|(])[A-Za-z_][A-Za-z0-9_]*=", command)):
+            block("run the merge gate as a plain command: agent-factory review gate <PR URL>, "
+                  "no environment overrides, variables or substitutions.")
     if bash_touches_lessons(command, cwd, lessons):
         block(lesson_reason(role))
-    if bash_writes(command, cwd, lessons.tickets, lessons.expand):
+    if bash_writes(command, cwd, lessons.tickets, lessons.expand) or re.search(r"merge-tickets", command):
         block(TICKET_REASON)
     # Merge, push and PR checks skip quoted text that only gets printed, searched or recorded.
     # The lesson, CLI and marker checks above and below need the quoted paths and bodies.

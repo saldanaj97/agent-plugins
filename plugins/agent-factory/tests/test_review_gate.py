@@ -104,6 +104,18 @@ class GateTest(GateCase):
         lessons.accept(lid)
         self.assertTrue(self.gate()["allowed"])
 
+    def test_a_lesson_a_role_could_add_is_not_a_relaxation(self):
+        stored(tier="medium")
+        lessons.add_lesson(f"{rc.RELAX_PREFIX} (medium): merge medium", why="x", scope="user",
+                           roles=("lead-eng",), source="stated")  # active, but loosens nothing
+        self.assertFalse(rg.medium_relaxed())
+        self.assertFalse(self.gate()["allowed"])
+
+    def test_reverted_agent_merge_at_medium_trips(self):
+        stored(repo="o/r", number=7, tier="medium", merge={"tier_at_merge": "medium", "by_agent": True},
+               escapes=[{"type": "revert", "sha": "c" * 40, "detected_at": "2000-01-01T00:00:00Z"}])
+        self.assertTrue(rg.tripwires("o/r", None))
+
     def test_high_and_critical_always_wait(self):
         projects.set_field(self.key, "auto_merge", "medium")
         for tier in ("high", "critical"):
@@ -195,7 +207,7 @@ class GuardMergeTest(GuardTestCase):
         exp = (datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(minutes=minutes))
         d = self.data / "state" / "merge-tickets"
         d.mkdir(parents=True, exist_ok=True)
-        write_json(d / "o-r-12.json", {"repo": "o/r", "number": 12, "head_sha": head,
+        write_json(d / "o--r--12.json", {"repo": "o/r", "number": 12, "head_sha": head,
                                        "expires_at": exp.strftime("%Y-%m-%dT%H:%M:%SZ")})
 
     def test_lead_merges_with_a_fresh_ticket(self):
@@ -236,13 +248,33 @@ class GuardMergeTest(GuardTestCase):
         self.assertBlocked(self.call("lead-eng", "Monitor", {"command": MERGE}))
 
     def test_no_role_writes_tickets(self):
-        f = self.data / "state" / "merge-tickets" / "o-r-12.json"
+        f = self.data / "state" / "merge-tickets" / "o--r--12.json"
         self.assertBlocked(self.call("lead-eng", "Write", {"file_path": str(f), "content": "{}"}))
         self.assertBlocked(self.bash("lead-eng", f"echo '{{}}' > {f}"))
         self.assertBlocked(self.bash("lead-eng", f"rm -rf {self.data}/state/merge-tickets"))
 
     def test_no_role_sets_auto_merge(self):
-        self.assertBlocked(self.bash("lead-eng", "agent-factory project set auto_merge=medium"))
+        for cmd in ("agent-factory project set auto_merge=medium",
+                    "X=auto_merge; agent-factory project set $X=medium",
+                    "agent-factory project set auto_$(echo m)erge=medium",
+                    "agent-factory project set `echo auto_merge`=medium"):
+            with self.subTest(cmd=cmd):
+                self.assertBlocked(self.bash("lead-eng", cmd))
+
+    def test_gate_runs_only_as_a_plain_command(self):
+        for cmd in (f"PATH=/tmp/f:$PATH agent-factory review gate {URL}",
+                    f"AGENT_FACTORY_DATA=/tmp/x agent-factory review gate {URL}",
+                    f"env GH_TOKEN=x agent-factory review gate {URL}",
+                    f"agent-factory review gate $(echo {URL})"):
+            with self.subTest(cmd=cmd):
+                self.assertBlocked(self.bash("lead-eng", cmd))
+        self.assertAllowed(self.bash("lead-eng", f"agent-factory review gate {URL}"))
+
+    def test_no_role_writes_tickets_by_script(self):
+        for cmd in ("python3 -c \"open('/d/state/merge-tickets/x.json','w')\"",
+                    "dd if=/dev/null of=/d/state/merge-tickets/x.json"):
+            with self.subTest(cmd=cmd):
+                self.assertBlocked(self.bash("lead-eng", cmd))
 
     def test_main_session_untouched(self):
         self.assertAllowed(self.bash(None, MERGE))
