@@ -280,6 +280,29 @@ def floor(diff_text, policy, max_evidence=MAX_EVIDENCE):
         # Fail closed: text that isn't a git diff (plain diff -u, an error page) must not read as "no change".
         raise AFError("the diff has content but no git file headers (diff --git); use git diff or the --base/--pr "
                       "options")
+    return floor_files(files, policy, max_evidence)
+
+
+def planned_files(paths):
+    """Files in parse_diff's shape for paths planned before any diff exists: path globs can match,
+    content patterns can't (no added lines). Phase 2's preliminary floor uses it."""
+    out, seen = [], set()
+    for p in paths:
+        p = (p or "").strip()
+        while p.startswith("./"):
+            p = p[2:]
+        p = p.lstrip("/")
+        if not p or p.startswith("#") or p in seen:
+            continue
+        seen.add(p)
+        out.append({"path": p, "old_path": None, "added": [], "removed": 0, "binary": False})
+    if not out:
+        raise AFError("no planned paths given: list one repository-relative path per line")
+    return out
+
+
+def floor_files(files, policy, max_evidence=MAX_EVIDENCE):
+    """The floor for files already parsed (parse_diff or planned_files)."""
     cats_out = []
     result = "low"
     test_globs = policy.get("test_paths", [])

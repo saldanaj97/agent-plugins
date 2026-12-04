@@ -77,21 +77,56 @@ def pr_source(url, gh=None):
     return diff, text, where, info
 
 
-def floor_report(diff_text, repo_policy_text=None, repo_policy_where=None, global_path=None):
+def min_size(tier):
+    """The smallest lead-eng size a tier allows: risk high or above forces at least standard (section 3)."""
+    return "standard" if rp.rank(tier) >= rp.rank("high") else "small"
+
+
+def floor_report(diff_text, repo_policy_text=None, repo_policy_where=None, global_path=None, planned=None):
+    """The floor of a diff, or with planned (a list of paths) the preliminary floor of planned paths:
+    path globs only, since no added lines exist yet, so it never reaches critical by itself."""
     g = rp.load_global(global_path)
     repo_doc = rp.parse_policy(repo_policy_text, repo_policy_where or "repo policy") if repo_policy_text else None
     policy, warnings = rp.merge(g, repo_doc)
-    out = rp.floor(diff_text, policy)
+    if planned is not None:
+        out = rp.floor_files(rp.planned_files(planned), policy)
+        out["prior"] = rp.higher(out["prior"], "medium")  # nothing is validated or low-eligible before a diff
+        out["low_eligible"] = False
+    else:
+        out = rp.floor(diff_text, policy)
+    out["preliminary"] = planned is not None
+    out["min_size"] = min_size(out["floor"])
+    out["design_approval"] = out["floor"] == "critical"
     out["policy"] = {"global_version": policy["version"], "repo_policy": repo_policy_where}
     out["warnings"] = warnings
     return out
 
 
+def read_planned(source):
+    """Planned paths from a file, or - for stdin: one per line, blank lines and # comments skipped."""
+    import sys
+    text = sys.stdin.read() if source == "-" else Path(source).read_text(encoding="utf-8")
+    return text.splitlines()
+
+
+def local_policy(ref, cwd=None):
+    """(repo policy text or None, where) at ref in the cwd's repository, or (None, None) outside git."""
+    try:
+        root = git_root(cwd)
+    except AFError:
+        return None, None
+    pol = _git(root, "show", f"{ref}:{rp.REPO_POLICY_PATH}", check=False)
+    return (pol.stdout, f"{ref}:{rp.REPO_POLICY_PATH}") if pol.returncode == 0 else (None, None)
+
+
 def format_floor(r) -> str:
     cats = ", ".join(c["id"] for c in r["categories"]) or "none"
-    lines = [f"floor: {r['floor']}  prior: {r['prior']}  categories: {cats}",
+    head = "preliminary floor (planned paths only; content patterns not checked)" if r.get("preliminary") else "floor"
+    lines = [f"{head}: {r['floor']}  prior: {r['prior']}  categories: {cats}",
              f"{r['files']} files  +{r['additions']} -{r['deletions']}"
-             + ("  (large)" if r["large"] else "") + ("  (all files low-eligible)" if r["low_eligible"] else "")]
+             + ("  (large)" if r["large"] else "") + ("  (all files low-eligible)" if r["low_eligible"] else ""),
+             f"min size: {r['min_size']}"
+             + ("  design approval required before implementation" if r["design_approval"] else "")]
     for c in r["categories"]:
         ev = "; ".join(
             f"{e['file']}" + (f":{e['line']}" if e.get("line") else "")
