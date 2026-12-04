@@ -63,6 +63,14 @@ Claude Approvals: verified that it needs a Team or Enterprise Claude plan and th
 | 2026-12-03 | phase 1c | A repo whose listing fails is reported and the rest of the queue still prints; projects with no GitHub remote are listed as skipped | One bad token or outage shouldn't hide every other PR | The queue can be partial; the error line says which repo is missing |
 | 2026-12-03 | phase 1c | `worker-risk` (opus, tools Bash, Read, Glob, Grep) writes its packet to `$TMPDIR` and returns the path; it self-checks with `review record --dry-run` and never runs `record` without it. It writes no `classifier` checks, since it doesn't run the project's tests | The caller owns posting; the dry run catches schema and stale-head errors before the caller sees the packet | Read-only rests on its tools and instructions: the guard doesn't block it from running `record` without `--dry-run`. The guard reads heredoc bodies, so packet text must describe merge or push commands in words rather than spell them out |
 | 2026-12-03 | phase 1c | The chief starts `worker-risk` itself (the only worker it starts, at most three at once) and runs `review record` only when the user asks to classify; answering "what is waiting" only offers to | `record` posts a label and a comment as the user; "on demand" (decision above) means the user's ask | Nothing classifies a PR until the user asks |
+| 2026-12-03 | phase 1d | The backtest is a CLI subcommand, `review backtest`, not a one-off script. It caches each PR's diff and its repo policy at the PR's base commit under `<data>/backtest/`, and `--offline` re-floors from that cache | Phase 3's weekly calibration reuses it, and a pattern change can be re-measured on the same PRs with no network | The cache holds private diffs in the data dir; it must stay out of repos |
+| 2026-12-03 | user | Label a per-pattern sample: up to 3 PRs for each pattern that fired, plus 20 random floor-low PRs spread across repos (seed 20261203), instead of all 92 floor hits. Claude later labeled every remaining floor-low PR too (80 in all) | 92 hits would take about 28 rounds of questions; the per-pattern sample still covers every pattern | A pattern with more than 3 hits has its false-positive rate measured on 3 PRs |
+| 2026-12-03 | user | The user delegated the labels to Claude. Claude labeled every PR from the cached diffs; the labels were not reviewed by the user | Asked twice, the user chose Claude's judgement over labeling each PR | The labels are not independent of the person who tuned the patterns. The phase 2 pilot's override rate (section 8, at most 10%) is the independent check on them |
+| 2026-12-03 | phase 1d | Kept the 1b rule that low confidence on a protected category gives critical, unchanged, and deferred the decision to phase 3 | The backtest runs no judge, so the confidence it depends on was not measured. On the 36 labeled floor-high PRs, the labeler gave critical to none; the only floor-critical PR was a false positive. So critical is rare in practice, and the rule's cost (extra critical PRs) can only be seen once worker-risk runs live | Until phase 3 measures it, low-confidence judgements on protected PRs will show as critical |
+| 2026-12-03 | user | Narrowed three noisy rules, approved by the user on the 1d evidence. The `truncate` critical pattern needs SQL form: `truncate [table] <names>` ending in `;`, the end of the line, `cascade`, `restrict` or `restart`/`continue identity`, or a quoted name. A new global-only `not_in_tests` key exempts test files from the `removeItem`/`rm -rf` pattern and from the name globs `*migration*`, `*secret*`, `*pricing*` and the `sync` globs. The `*session*` glob was tried and dropped: it exempted nothing in the set, and a pruned session test should stay high | These rules produced false positives on test files and prose, and caught no labeled protected PR | Pruning or deleting a test file covered only by an exempted rule no longer floors high. It still can't be low, because pruned tests are not low-eligible. Critical patterns always fire. A repo policy cannot set `not_in_tests` or widen the test globs it uses |
+| 2026-12-03 | Claude, for the user | Keep `**/AGENTS.md` high under `agent-governance` | It caused 4 of 11 false positives, but the floor can't tell a harmless line from one that weakens a gate. Reviewing a doc change costs little; missing a gate change costs a lot | The 4 false positives stay |
+| 2026-12-03 | Claude, for the user | Keep the `payments` paths `**/billing/**` and `**/payments/**` | File-name globs miss code inside these folders; one false positive is the cost | Pruning tests in a `billing/` folder floors high |
+| 2026-12-03 | Claude, for the user | Close the last two recall misses with global rules rather than repo overrides. The rules are the `data-integrity` paths `**/sync[-_.]*` and `**/*[-_.]sync[-_.]*`, which skip `async`, and the `secrets` pattern for secret-bearing environment variable names (`*_API_KEY`, `*_SECRET`, `*_ACCESS_TOKEN`, ...; case-sensitive) | Offline, the sync globs hit only sync-engine code and two test files, which `not_in_tests` exempts. The environment variable pattern changed one floor, the missed PR, and added no false positive | The environment variable pattern also fires on docs that name such variables; 3 of the remaining false positives carry it alongside other hits |
 
 ## 4. Risk policy
 
@@ -81,7 +89,7 @@ The full diff is always one link away.
 
 `auth`, `security-privacy`, `secrets`, `data-integrity` (migrations, schema, deletion), `payments`, `prod-infra` (deploy workflows, IaC, CI), `breaking-interface`, `agent-governance` (agent permissions, hooks, settings, agent instructions), `review-policy` (this policy, CODEOWNERS, quiz and review hooks). Each is high; destructive data operations (`DROP`, `TRUNCATE`, unbounded `DELETE`) are critical. Patterns are in `policy/review-policy.default.json`.
 
-A category matches on changed paths (glob) or on added lines (regex). Path matches are the primary signal; content patterns catch protected code outside the expected folders.
+A category matches on changed paths (glob) or on added lines (regex). Path matches are the primary signal; content patterns catch protected code outside the expected folders. A category's `not_in_tests` list (global policy only) names path globs and `pattern#N` entries that don't fire on test files, as the global `low_eligible_add_only` globs define them. Critical patterns always fire.
 
 ### Repository overrides
 
@@ -89,6 +97,7 @@ A category matches on changed paths (glob) or on added lines (regex). Path match
 
 - `categories`: a repo may add categories, add paths and patterns to global ones, and raise a floor. A lower floor is ignored with a warning.
 - `low_eligible`: a repo may add paths that can be low risk (still subject to the floors).
+- `not_in_tests`: a repo may not set it. It is ignored with a warning, because exempting files lowers a floor.
 - Unknown keys are rejected, so a typo cannot silently drop a rule.
 
 ### Factors the judge rates
@@ -179,7 +188,7 @@ Human merge approval stays. No auto-merge until reliability is shown and the use
 | 1a (built) | Global policy, repo merge, `review floor` on a diff or PR; tests | half a day |
 | 1b (built) | Packet schema validation, `review record`, label and comment; guard on policy files | half a day |
 | 1c (built) | `worker-risk` agent, `review queue`, chief integration | 1 day |
-| 1d | Backtest on the last 30 PRs per repo; user labels a sample; tune patterns | half a day + user time |
+| 1d (built) | `review backtest`; backtest on the last 30 closed PRs per repo; labeled sample; pattern additions | half a day + user time |
 | 2 | lead-eng integration, critical pre-approval stop, stale detection in `prs sync` | 1 day |
 | 3 | Events, weekly calibration report, 10% random audit of low tier, relaxations as proposed lessons | 1 day |
 | 4 | Auto-merge for a narrow class, only on user approval with pilot evidence | not scheduled |
@@ -195,6 +204,76 @@ Acceptance criteria:
 - Low tier: no severe escaped defect (revert, post-merge fix, corrective PR) across 30 or more low merges; 10% random audit finds no high finding.
 - Review effort: median review minutes for low-tier PRs under 3, and lower queue latency than baseline for low and medium.
 - Tighten a category after one severe or two repeated failures; relax only with evidence and user acceptance.
+
+### Backtest (phase 1d, 2026-12-03)
+
+Command: `agent-factory review backtest`, one read-only pass on 2026-12-03, then `review backtest --offline` after each policy change.
+
+- **Set:** the 30 most recently closed PRs (merged or not) of each registered repo, or all of them when a repo has fewer. Total: 142 PRs, 0 fetch or floor errors.
+- **Repo policy:** read at each PR's base commit.
+- **Privacy:** most of these repos are private, so this section names PRs only as `repo#number` with a category.
+
+Floor per repo, final policy (version 4):
+
+| Repo | PRs | low | high | critical |
+| --- | --- | --- | --- | --- |
+| agent-factory | 2 | 1 | 1 | 0 |
+| atlaris | 30 | 8 | 22 | 0 |
+| automation-script-ui | 3 | 1 | 2 | 0 |
+| career-ops-client | 30 | 12 | 18 | 0 |
+| kindle-dashboard | 15 | 0 | 15 | 0 |
+| shareplay-spotify-bridge | 5 | 0 | 5 | 0 |
+| tidyhand | 27 | 1 | 26 | 0 |
+| trading | 30 | 23 | 7 | 0 |
+
+**Floors overall:** before any change, 92 PRs had a floor of high or above (91 high, 1 critical) and 50 had low. With the final policy, 96 have high and none has critical.
+
+**Most frequent hits:** in `agent-governance`, `**/AGENTS.md` (44 PRs), `**/.agents/**` (20) and `**/.claude/**` (17). Next is `data-integrity` pattern 3 (`removeItem` or `rm -rf`, 16 PRs before it was exempted in tests).
+
+**Labeled sample:** 84 PRs, labeled by Claude on the user's delegation (section 3) and listed in `<data>/backtest/labels.json`.
+
+- 31 PRs cover every pattern that fired, up to 3 PRs per pattern.
+- 53 had a low floor at some stage: 20 chosen at random (seed 20261203, spread across repos), plus every other PR that was low at any stage of tuning.
+- Every PR with a low floor under the final policy is labeled.
+- Labels that came first from titles and file lists were checked with a keyword scan of the diffs. That check raised career-ops-client#39 and #46 to high.
+- A labeled PR counts as protected when its label is high or critical and names a policy category. A high label given only for broad impact doesn't count.
+
+Measured against these labels:
+
+- **Unfitted miss rate:** 3 of the 20 random floor-low PRs (15%) were protected. This is the honest estimate of the original policy's misses. The recall figure below is fitted, because the rules were tuned on these same PRs.
+- **Floor recall:** 20 of 23 protected PRs before tuning, and 27 of 27 (100%) with the final policy.
+  - Six misses were found in all, each closed by a rule in the list below.
+  - By category: security-privacy 3 (atlaris#996 and #987, career-ops-client#39), secrets 1 (kindle-dashboard#5), prod-infra 1 (kindle-dashboard#6) and data-integrity 1 (career-ops-client#44).
+  - career-ops-client#46 was protected in the same way as #44 and was missed before the change.
+- **False positives** (floor of high or above, labeled low or medium): 11 of 31 before tuning, and 11 of 38 (29%) with the final policy.
+  - By pattern: `**/AGENTS.md` 4. Then `secrets` pattern 2 (environment variable names) 3, always alongside other hits.
+  - 2 each: `**/*session*.*` (on source files), auth pattern 3 and payments pattern 0. The rest have 1 each.
+  - Caveat: the floor records only the first path glob that matches each file in each category, so later globs are undercounted.
+- **Critical:** none of the labeled PRs was labeled critical. The one floor-critical PR before tuning, career-ops-client#31, was a false positive: `truncate` matched prose. None is floor-critical now.
+
+Not measured:
+
+- Judge tiers and confidence (no worker-risk run).
+- Floor-high PRs outside the sample (58).
+- The user's own labels.
+
+Rule changes. The global policy went from version 1 to 4, and each change has a test in `tests/test_review_policy.py` (`BacktestPatternTest`, `NotInTestsTest`).
+
+Added, to close the misses:
+
+- `security-privacy`: paths `**/rls[-_.]*` and `**/*[-_.]rls[-_.]*`, and the pattern `\bchmod\s+0?[67]00\b`.
+- `prod-infra`: paths `**/upstart/**`, `**/systemd/**`, `**/*.service`, `**/LaunchAgents/**` and `**/LaunchDaemons/**`.
+- `auth`: path `**/*signature*.*`.
+- `data-integrity`: paths `**/sync[-_.]*` and `**/*[-_.]sync[-_.]*`.
+- `secrets`: a case-sensitive pattern for secret-bearing environment variable names.
+- `payments`: paths `**/billing/**` and `**/payments/**`. These were added for correct categorization; they closed no miss.
+
+Narrowed, with the user's OK (section 3):
+
+- The `truncate` critical pattern now needs SQL form.
+- A new global-only `not_in_tests` key exempts test files from `data-integrity` pattern 3 and from the name globs `*migration*`, `*secret*`, `*pricing*` and the `sync` globs.
+
+Kept, decided for the user at their request (section 3): `**/AGENTS.md` stays high, and the `billing` and `payments` folder paths stay.
 
 Guard limits: the guard blocks factory roles' Edit and Write calls on `.agents/review-policy.json` and `policy/review-policy*.json`, and Bash redirects, rm/mv/cp-style verbs, `sed -i` and `git rm/mv/checkout/restore` on them. It cannot see every way a program writes a file (`python -c`, `git apply`). The backstop is that floors read the policy from the PR's base side, and a change to a policy file is itself in the `review-policy` category (floor high).
 

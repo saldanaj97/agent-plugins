@@ -116,6 +116,100 @@ class FloorTest(FactoryTestCase):
         self.assertIn("agent-governance", [c["id"] for c in r["categories"]])
 
 
+class BacktestPatternTest(FactoryTestCase):
+    """Patterns added after the phase 1d backtest (docs/risk-review.md section 8): each closed a recall miss."""
+
+    def cats(self, d):
+        r = rp.floor(d, policy()[0])
+        return r["floor"], [c["id"] for c in r["categories"]]
+
+    def test_deleting_rls_tests_is_security(self):
+        for path in ("tests/db/rls-tenant.spec.ts", "tests/api/items.list.rls.spec.ts", "tests/rls_policies.spec.ts"):
+            self.assertEqual(self.cats(diff_for(path, [], removed=4)), ("high", ["security-privacy"]), path)
+        for path in ("src/lib/urls.ts", "src/controls.tsx"):
+            self.assertEqual(self.cats(diff_for(path, ["x"]))[0], "low", path)
+
+    def test_restrictive_chmod_is_security(self):
+        self.assertIn("security-privacy", self.cats(diff_for("device/README.md", ["then `chmod 600` it"]))[1])
+        self.assertIn("security-privacy", self.cats(diff_for("setup.sh", ["chmod 0700 ~/.ssh"]))[1])
+        self.assertEqual(self.cats(diff_for("setup.sh", ["chmod 644 index.html", "chmod 6000 x"]))[0], "low")
+
+    def test_boot_and_service_jobs_are_prod_infra(self):
+        for path in ("device/upstart/app.conf", "ops/systemd/app.conf", "ops/worker.service",
+                     "Library/LaunchAgents/com.example.job.plist", "mac/LaunchDaemons/com.example.d.plist"):
+            self.assertEqual(self.cats(diff_for(path, ["x"])), ("high", ["prod-infra"]), path)
+
+    def test_billing_folder_is_payments(self):
+        self.assertIn("payments", self.cats(diff_for("src/features/billing/spend-guard.ts", ["x"]))[1])
+        self.assertIn("payments", self.cats(diff_for("app/payments/refund.ts", ["x"]))[1])
+
+    def test_sync_engines_are_data_integrity(self):
+        for path in ("scripts/sync-tool.swift", "tools/data_sync.py", "src/sync.ts"):
+            self.assertEqual(self.cats(diff_for(path, ["x"])), ("high", ["data-integrity"]), path)
+        for path in ("src/async-queue.ts", "src/syncfusion.ts"):
+            self.assertEqual(self.cats(diff_for(path, ["x"]))[0], "low", path)
+
+    def test_secret_env_var_names_are_secrets(self):
+        self.assertIn("secrets", self.cats(diff_for("worker/README.md", ["the child gets no ANTHROPIC_API_KEY"]))[1])
+        self.assertIn("secrets", self.cats(diff_for("src/env.ts", ["const s = env.WEBHOOK_SECRET"]))[1])
+        self.assertEqual(self.cats(diff_for("src/a.ts", ["const api_key_label = 'Key'", "MAX_TOKENS = 4"]))[0], "low")
+
+    def test_request_signature_files_are_auth(self):
+        self.assertEqual(self.cats(diff_for("tests/http/signature.spec.ts", [], removed=6)), ("high", ["auth"]))
+        self.assertIn("auth", self.cats(diff_for("src/webhookSignature.ts", ["x"]))[1])
+
+
+class NotInTestsTest(FactoryTestCase):
+    """Tightenings the user approved after the 1d backtest: noisy name globs and one pattern skip test files."""
+
+    def cats(self, d, repo=None):
+        r = rp.floor(d, policy(repo)[0])
+        return r["floor"], [c["id"] for c in r["categories"]]
+
+    def test_truncate_needs_sql_form(self):
+        for prose in ("// labels truncate at these sizes", "(names truncate there), and a row",
+                      "we truncate the title to 40 chars", "Text truncates long names"):
+            self.assertEqual(self.cats(diff_for("ui/View.swift", [prose]))[0], "low", prose)
+        for sql in ("TRUNCATE TABLE users;", "await sql`truncate users;`", "TRUNCATE users CASCADE;",
+                    'truncate "User" cascade', "TRUNCATE a, b;", "TRUNCATE users RESTART IDENTITY"):
+            self.assertEqual(self.cats(diff_for("db/reset.ts", [sql]))[0], "critical", sql)
+
+    def test_remove_pattern_skips_tests_but_not_source(self):
+        line = ["try FileManager.default.removeItem(at: url)"]
+        self.assertEqual(self.cats(diff_for("Tests/CacheTests.swift", line))[0], "low")
+        self.assertEqual(self.cats(diff_for("Sources/Cache.swift", line)), ("high", ["data-integrity"]))
+
+    def test_name_globs_skip_test_files(self):
+        for path in ("tests/unit/secrets-sync.spec.ts", "tests/db-migration.spec.ts", "tests/app/pricing/Table.spec.tsx",
+                     "tests/helpers/bootstrap-sync.spec.ts"):
+            self.assertEqual(self.cats(diff_for(path, ["x"]))[0], "low", path)
+        for path in ("scripts/secrets-sync.ts", "src/db-migration.ts", "src/pricing.ts", "src/session.ts"):
+            self.assertEqual(self.cats(diff_for(path, ["x"]))[0], "high", path)
+        # Session tests stay protected: pruning one can hide an auth regression.
+        self.assertEqual(self.cats(diff_for("Tests/SessionTests.swift", [], removed=3)), ("high", ["auth"]))
+
+    def test_critical_patterns_still_fire_in_tests(self):
+        self.assertEqual(self.cats(diff_for("tests/db.spec.ts", ["DROP TABLE users"]))[0], "critical")
+
+    def test_folder_globs_still_fire_in_tests(self):
+        self.assertIn("security-privacy", self.cats(diff_for("tests/security/rls.spec.ts", [], removed=3))[1])
+        self.assertIn("auth", self.cats(diff_for("tests/http/signature.spec.ts", [], removed=3))[1])
+
+    def test_repo_cannot_exempt_or_widen_tests(self):
+        repo = rp.parse_policy(json.dumps({"low_eligible_add_only": ["src/**"],
+                                           "categories": {"auth": {"paths": ["**/*session*.*"],
+                                                                    "not_in_tests": ["**/*session*.*"]}}}), "repo")
+        p, warnings = policy(repo)
+        self.assertTrue(any("not_in_tests" in w for w in warnings))
+        self.assertEqual(rp.floor(diff_for("src/session.ts", ["x"]), p)["floor"], "high")
+
+    def test_not_in_tests_must_name_a_path_or_pattern(self):
+        for bad in (["**/nope/**"], ["pattern#99"], ["critical#0"]):
+            with self.assertRaises(AFError):
+                rp.parse_policy(json.dumps({"categories": {"x": {"floor": "high", "paths": ["a/**"], "patterns": ["y"],
+                                                                 "critical_patterns": ["z"], "not_in_tests": bad}}}), "p")
+
+
 class RepoPolicyTest(FactoryTestCase):
     def test_repo_policy_can_add_a_category_and_raise_a_floor(self):
         repo = {"categories": {
