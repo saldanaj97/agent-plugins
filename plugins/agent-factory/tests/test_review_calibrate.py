@@ -350,12 +350,18 @@ class AuditTest(FactoryTestCase):
         self.assertEqual((c["audit"]["done"], c["audit"]["high_findings"]), (1, 1))
         self.assertFalse(c["audit"]["met"])
 
-    def test_packet_for_another_head_is_refused(self):
-        stored(number=12, audit={"sampled": True, "head_sha": SHA})
+    def test_packet_for_an_older_head_is_refused_a_newer_one_warned(self):
+        f = stored(number=12, audit={"sampled": True, "head_sha": SHA})
+        d = json.loads(f.read_text())
+        d["heads"]["e" * 40] = d["heads"][SHA]
+        f.write_text(json.dumps(d))
         p = packet()
         p["pr"]["head_sha"] = "e" * 40
-        with self.assertRaisesRegex(AFError, "neither the PR's classified head"):
+        with self.assertRaisesRegex(AFError, "older classified head"):
             rc.audit_record(URL, packet=p)
+        p["pr"]["head_sha"] = "9" * 40
+        r = rc.audit_record(URL, packet=p)
+        self.assertTrue(any("newer than the classification" in w for w in r["warnings"]))
 
     def test_cli_lists_and_records(self):
         stored(number=12, audit={"sampled": True, "head_sha": SHA})
@@ -393,6 +399,26 @@ class CalibrateTest(FactoryTestCase):
         self.assertEqual(c["overrides"]["by_category"]["auth"], {"up": 0, "down": 4})
         self.assertEqual(len(c["confidence"]["protected_low_confidence"]), 30)
 
+    def low_merge(self, n, done=True, escapes=None):
+        stored(number=n, tier="low", merge={"merged_at": "2026-12-01T00:00:00Z", "tier_at_merge": "low"},
+               escape_scan={"done": done, "tracked": True}, **({"escapes": escapes} if escapes else {}))
+
+    def test_unscanned_low_merges_are_not_evidence(self):
+        for n in range(1, 31):
+            self.low_merge(n, done=False)
+        low = rc.calibrate(now=NOW)["low_tier"]
+        self.assertEqual(low["too_small"], "0 of 30, too small to judge")
+        self.assertNotIn("met", low)
+        for n in range(1, 31):
+            self.low_merge(n)
+        self.assertTrue(rc.calibrate(now=NOW)["low_tier"]["met"])
+
+    def test_one_escape_fails_the_low_criterion_at_any_n(self):
+        self.low_merge(1, escapes=[{"type": "fix", "sha": "1" * 40}])
+        low = rc.calibrate(now=NOW)["low_tier"]
+        self.assertFalse(low["met"])
+        self.assertIn("NOT met", rc.format_calibrate(rc.calibrate(now=NOW)))
+
     def test_experimental_classes_and_repeated_failures(self):
         for n in (1, 2):
             stored(number=n, tier="low", experimental="dependency_update",
@@ -421,6 +447,26 @@ class RelaxTest(FactoryTestCase):
     def test_global_floor_category_is_refused(self):
         with self.assertRaisesRegex(AFError, "global floor"):
             rc.relax("auth", "skip it")
+
+    def test_unknown_scope_is_refused_by_name(self):
+        with self.assertRaisesRegex(AFError, "unknown scope 'refactr'"):
+            rc.relax("refactr", "x")
+
+    def test_medium_tier_scope(self):
+        for i in range(1, 31):
+            stored(number=i, tier="medium",
+                   merge={"merged_at": "2026-12-01T00:00:00Z", "tier_at_merge": "medium"},
+                   escape_scan={"done": True, "tracked": True})
+        r = rc.relax("medium", "merge medium without asking")
+        self.assertEqual(lessons.get_lesson(r["lesson"])["loosens"], "skip-review")
+
+    def test_merges_at_unclassified_heads_are_not_evidence(self):
+        for i in range(1, 31):
+            stored(number=i, tier="low", experimental="refactor",
+                   merge={"merged_at": "2026-12-01T00:00:00Z", "tier_at_merge": None},
+                   escape_scan={"done": True, "tracked": True})
+        with self.assertRaisesRegex(AFError, "0 merges"):
+            rc.relax("refactor", "x")
 
     def test_too_little_evidence_is_refused(self):
         self.evidence(n=5)

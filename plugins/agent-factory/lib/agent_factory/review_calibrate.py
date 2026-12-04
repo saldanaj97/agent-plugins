@@ -145,7 +145,7 @@ def _update_doc(repo, number, fn):
 # ------------------------------------------------------------------ sync (read-only GitHub, local writes)
 
 def sync(gh=None, repo=None, now=None) -> dict:
-    """For every stored PR not yet merged or closed: read it once from GitHub and record a label
+    """For every stored PR not yet merged (closed ones too, since a PR can be reopened): read it once from GitHub and record a label
     override and its merge or close. Then scan merged PRs for escaped defects in the local clone.
     Returns {"lines": [...], "failed": bool}."""
     from . import review
@@ -385,18 +385,23 @@ def audit_record(url, packet=None, tier=None, max_finding=None, by=None, note=No
                           f"so the sample stays random")
         doc["audit"]["result"] = result
         return result
+    warns = []
+
     def fn_checked(doc):
-        heads = {(doc.get("latest") or "").lower(), ((doc.get("merge") or {}).get("head_sha") or "").lower()}
-        heads.discard("")
-        if head and not any(h.startswith(head) or head.startswith(h) for h in heads):
-            raise AFError(f"the audit packet judged {head[:12]}, which is neither the PR's classified head nor "
-                          f"its merged head; audit the current head")
+        current = {(doc.get("latest") or "").lower(), ((doc.get("merge") or {}).get("head_sha") or "").lower()}
+        current.discard("")
+        older = {h.lower() for h in (doc.get("heads") or {})} - current
+        same = lambda h: h.startswith(head) or head.startswith(h)  # noqa: E731
+        if head and not any(same(h) for h in current):
+            if any(same(h) for h in older):
+                raise AFError(f"the audit packet judged {head[:12]}, an older classified head; audit the current head")
+            warns.append(f"the audit judged {head[:12]}, a head newer than the classification; recorded as is")
         return fn(doc)
     if _update_doc(repo, number, fn_checked) is None:
         raise AFError(f"{repo}#{number} has no stored classification")
     warn = emit("review_audit", f"Audit of {repo}#{number}: auditor's tier {tier}, highest finding {max_finding}.",
                 repo, {"repo": repo, "number": number, "url": clean, "action": "result", **result})
-    return {"repo": repo, "number": number, "result": result, "warnings": [warn] if warn else []}
+    return {"repo": repo, "number": number, "result": result, "warnings": warns + ([warn] if warn else [])}
 
 
 # ------------------------------------------------------------------ calibrate (read-only)
@@ -445,10 +450,16 @@ def calibrate(now=None, days=7) -> dict:
         rev = sum(1 for d in ds for e in d.get("escapes") or [] if e.get("type") == "revert")
         fix = sum(1 for d in ds for e in d.get("escapes") or [] if e.get("type") == "fix")
         return {"prs": sum(1 for d in ds if d.get("escapes")), "reverts": rev, "fixes": fix}
-    low = {"merges": len(low_merges), **esc(low_merges), "too_small": _judge(len(low_merges)),
+    scanned = [d for d in low_merges if (d.get("escape_scan") or {}).get("tracked") and d["escape_scan"].get("done")]
+    low = {"merges": len(low_merges), "scanned": len(scanned), **esc(low_merges),
            "untracked": sum(1 for d in low_merges if d in untracked)}
-    if not low["too_small"]:
-        low["met"] = low["prs"] == 0
+    # Zero tolerance: an escape fails the criterion at any n. Otherwise only finished scans count.
+    if low["prs"]:
+        low["met"] = False
+    elif len(scanned) < MIN_SAMPLE:
+        low["too_small"] = _judge(len(scanned))
+    else:
+        low["met"] = True
     by_tier = {t: {"merges": sum(1 for d in merged if d["merge"].get("tier_at_merge") == t),
                    **esc([d for d in merged if d["merge"].get("tier_at_merge") == t])} for t in rp.TIERS}
     unclassified_merges = sum(1 for d in merged if not d["merge"].get("tier_at_merge"))
@@ -561,7 +572,7 @@ def format_calibrate(c) -> str:
                  f"{o['down']}); target at most {_pct(o['target'])} over {MIN_SAMPLE}+: {verdict(o, 'n/a')}")
     for cat, v in sorted(o["by_category"].items()):
         lines.append(f"  {cat}: up {v['up']}, down {v['down']}")
-    lines.append(f"low-tier merges: {low['merges']}, with escaped defects {low['prs']} (reverts {low['reverts']}, "
+    lines.append(f"low-tier merges: {low['merges']} ({low['scanned']} with a finished scan), with escaped defects {low['prs']} (reverts {low['reverts']}, "
                  f"quick fixes {low['fixes']}); target none over {MIN_SAMPLE}+: {verdict(low, 'n/a')}"
                  + (f"; {low['untracked']} not tracked" if low["untracked"] else ""))
     et = c["escape_tracking"]
@@ -607,10 +618,12 @@ def format_calibrate(c) -> str:
 # ------------------------------------------------------------------ relaxations as proposed lessons
 
 RELAX_PREFIX = "Risk review relaxation"
+RELAX_TIERS = ("low", "medium")
 
 
 def relax(scope, rule, why=None, now=None) -> dict:
-    """File a policy relaxation for `scope` (an experimental class, a repo-only category id, or `low`)
+    """File a policy relaxation for `scope` (a tier `low` or `medium`, an experimental class, or a repo-only
+    category id seen in a stored classification)
     as a proposed lesson that loosens skip-review. Refused below the section 8 evidence bar, for a global
     floor category, and when one for the scope was already filed (retired or forgotten ones included)."""
     from . import lessons
@@ -626,14 +639,20 @@ def relax(scope, rule, why=None, now=None) -> dict:
         if str(l.get("rule") or "").startswith(tag):
             raise AFError(f"a relaxation for {scope} was already filed: {l['id']} ({l.get('status')})")
     docs = [d for d in load_docs() if latest_tier(d)]
-    if scope == "low":
-        ds = [d for d in docs if latest_tier(d) == "low"]
+    seen_cats = {c.get("id") for d in docs for c in ((latest_entry(d) or {}).get("risk") or {}).get("categories") or []}
+    if scope in RELAX_TIERS:
+        ds = [d for d in docs if latest_tier(d) == scope]
     elif scope in EXPERIMENTAL:
         ds = [d for d in docs if ((latest_entry(d) or {}).get("risk") or {}).get("experimental") == scope]
-    else:
+    elif scope in seen_cats:
         ds = [d for d in docs if any(c.get("id") == scope
                                      for c in ((latest_entry(d) or {}).get("risk") or {}).get("categories") or [])]
-    lm = [d for d in ds if d.get("merge")]
+    else:
+        raise AFError(f"unknown scope {scope!r}: give {', '.join(RELAX_TIERS)}, an experimental class "
+                      f"({', '.join(EXPERIMENTAL)}) or a repo category id from a stored classification")
+    # Evidence is a merge at a classified head (at the scope's tier, for a tier scope).
+    lm = [d for d in ds if d.get("merge") and d["merge"].get("tier_at_merge")
+          and (scope not in RELAX_TIERS or d["merge"]["tier_at_merge"] == scope)]
     tracked = [d for d in lm if (d.get("escape_scan") or {}).get("tracked") and d["escape_scan"].get("done")]
     problems = []
     if len(ds) < MIN_SAMPLE:

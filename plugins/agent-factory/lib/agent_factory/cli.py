@@ -827,7 +827,7 @@ def build_parser():
     x.add_argument("--refresh", action="store_true", help="fetch cached pull requests again")
     x.add_argument("--offline", action="store_true", help="re-floor the cached set; no GitHub calls")
     x.add_argument("--json", action="store_true")
-    x = rvs.add_parser("sync", help="read each classified PR once (read-only GitHub): record a person's change of "
+    x = rvs.add_parser("sync", help="read each classified PR not yet merged once (read-only GitHub): record a person's change of "
                                     "its risk label as an override and its merge or close; then find reverts and "
                                     "quick fixes of merged ones in the local clone (vcs.level local or higher)")
     x.add_argument("--repo", help="only this owner/name")
@@ -850,8 +850,9 @@ def build_parser():
     x.add_argument("--json", action="store_true")
     x = rvs.add_parser("relax", help="file a policy relaxation as a proposed lesson that loosens skip-review; refused "
                                      "without the evidence docs/risk-review.md section 8 asks for")
-    x.add_argument("--scope", required=True, help="an experimental class (bug_fix, dependency_update, refactor, "
-                                                  "cosmetic_ui, ui_behavior), a repo-only category id, or low")
+    x.add_argument("--scope", required=True, help="a tier (low or medium), an experimental class (bug_fix, "
+                                                  "dependency_update, refactor, cosmetic_ui, ui_behavior), or a "
+                                                  "repo-only category id")
     x.add_argument("--rule", required=True, help="the relaxation, one line")
     x.add_argument("--why", help="the reason")
     x.add_argument("--json", action="store_true")
