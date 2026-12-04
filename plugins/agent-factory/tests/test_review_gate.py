@@ -2,6 +2,7 @@
 GitHub is a fake; nothing here touches a real PR or merges anything."""
 import datetime
 import json
+import os
 
 from helpers import FactoryTestCase
 from test_guard import GuardTestCase
@@ -257,7 +258,12 @@ class GuardMergeTest(GuardTestCase):
         for cmd in ("agent-factory project set auto_merge=medium",
                     "X=auto_merge; agent-factory project set $X=medium",
                     "agent-factory project set auto_$(echo m)erge=medium",
-                    "agent-factory project set `echo auto_merge`=medium"):
+                    "agent-factory project set `echo auto_merge`=medium",
+                    "agent-factory project set auto_m*=medium",
+                    "agent-factory project set auto_merg?=medium",
+                    "agent-factory project set {auto_merge=medium,}",
+                    "agent-factory project set auto\\_merge=medium",
+                    "agent-factory project set auto'_'merge=medium"):
             with self.subTest(cmd=cmd):
                 self.assertBlocked(self.bash("lead-eng", cmd))
 
@@ -268,7 +274,22 @@ class GuardMergeTest(GuardTestCase):
                     f"agent-factory review gate $(echo {URL})"):
             with self.subTest(cmd=cmd):
                 self.assertBlocked(self.bash("lead-eng", cmd))
-        self.assertAllowed(self.bash("lead-eng", f"agent-factory review gate {URL}"))
+        for cmd in (f"agent-factory review gate {URL}", f"agent-factory review gate {URL} --json 2>&1",
+                    f"gh pr create --title t --body 'adds agent-factory review gate; auto_merge=low'"):
+            with self.subTest(cmd=cmd):
+                self.assertAllowed(self.bash("lead-eng", cmd))
+
+    def test_mentioning_the_ticket_folder_is_fine(self):
+        for cmd in ("grep -rn merge-tickets plugins/agent-factory", "git commit -m 'fix: merge-tickets name'"):
+            with self.subTest(cmd=cmd):
+                self.assertAllowed(self.bash("worker-implementer", cmd))
+
+    def test_no_role_moves_the_data_folder(self):
+        self.assertBlocked(self.bash("lead-eng", "echo /tmp/x > ~/.config/agent-factory/data_dir"))
+        for f in (os.path.expanduser("~/.config/agent-factory/data_dir"),
+                  str(self.tmp / "config" / "agent-factory" / "data_dir")):
+            with self.subTest(f=f):
+                self.assertBlocked(self.call("worker-implementer", "Write", {"file_path": f, "content": "/x"}))
 
     def test_no_role_writes_tickets_by_script(self):
         for cmd in ("python3 -c \"open('/d/state/merge-tickets/x.json','w')\"",

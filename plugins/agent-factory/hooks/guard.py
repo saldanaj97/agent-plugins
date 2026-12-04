@@ -122,6 +122,25 @@ class Lessons:
                     return True
         return False
 
+    def pointer(self, path, cwd):
+        """True for the data-folder pointer file or its folder: rewriting it moves the data folder the CLI
+        and this guard read, and with it every protection keyed to that folder."""
+        if not path:
+            return False
+        dirs = {os.path.join(os.path.expanduser("~"), ".config", "agent-factory")}
+        try:
+            from agent_factory import paths as _paths
+            dirs.add(str(_paths.pointer_file().parent))
+        except Exception:
+            pass
+        full = self.expand(path, cwd)
+        cands = {full}
+        try:
+            cands.add(os.path.realpath(full))
+        except Exception:
+            pass
+        return any(c == d or c.startswith(d + os.sep) for c in cands for d in dirs)
+
     def protected(self, path, cwd):
         """True for a path inside a lessons dir, or D, D/user, D/projects, D/projects/<k> (removing those removes lessons)."""
         if not path:
@@ -518,17 +537,23 @@ def check_bash(role, command, cwd, lessons):
         # Settings and the merge gate must be literal commands: a variable, substitution or eval could
         # spell auto_merge, and an environment override (PATH=, AGENT_FACTORY_DATA=, GH_*) could feed the
         # gate a fake gh or another data folder and so forge a ticket.
-        if re.search(r"\bproject\s+set\b", bare) and re.search(r"[$`]|\beval\b", command):
-            block("change project settings with a plain command, no variables or substitutions.")
+        # Globs and braces count too: `auto_m*=medium` or `{auto_merge=medium,}` expand to auto_merge.
+        if re.search(r"\bproject\s+set\b", bare) and re.search(r"[$`*?\[\]{}~]|\beval\b", command):
+            block("change project settings with a plain command, no variables, substitutions or patterns.")
+        unquoted = re.sub(r"'[^']*'|\"[^\"]*\"", "", command)  # PR text may mention VAR= or env
         if re.search(r"\breview\s+gate\b", bare) and (
-                re.search(r"[$`]|\beval\b|\benv\b", command)
-                or re.search(r"(^|[\s;&|(])[A-Za-z_][A-Za-z0-9_]*=", command)):
+                re.search(r"[$`]|\beval\b", command) or re.search(r"\benv\b", unquoted)
+                or re.search(r"(^|[\s;&|(])[A-Za-z_][A-Za-z0-9_]*=", unquoted)):
             block("run the merge gate as a plain command: agent-factory review gate <PR URL>, "
                   "no environment overrides, variables or substitutions.")
     if bash_touches_lessons(command, cwd, lessons):
         block(lesson_reason(role))
-    if bash_writes(command, cwd, lessons.tickets, lessons.expand) or re.search(r"merge-tickets", command):
+    # A path naming the ticket folder is blocked in any command, so a script can't write it either;
+    # the bare word (a grep, a commit message) is fine.
+    if bash_writes(command, cwd, lessons.tickets, lessons.expand) or re.search(r"/merge-tickets(?![\w-])", command):
         block(TICKET_REASON)
+    if bash_writes(command, cwd, lessons.pointer, lessons.expand) or re.search(r"agent-factory/data_dir\b", command):
+        block(POINTER_REASON)
     # Merge, push and PR checks skip quoted text that only gets printed, searched or recorded.
     # The lesson, CLI and marker checks above and below need the quoted paths and bodies.
     runnable = mask_quoted_text(command)
@@ -557,6 +582,7 @@ def check_bash(role, command, cwd, lessons):
 
 
 TICKET_REASON = ("merge tickets are written only by `agent-factory review gate`; run the gate instead.")
+POINTER_REASON = "the data-folder pointer is set by the factory's SessionStart hook from the user's settings; leave it alone."
 POLICY_REASON = "review policy files are the user's to change; describe the change you want and ask the main session."
 
 
@@ -587,6 +613,8 @@ def main():
             block(lesson_reason(role))
         if isinstance(path, str) and lessons.tickets(path, cwd):
             block(TICKET_REASON)
+        if isinstance(path, str) and lessons.pointer(path, cwd):
+            block(POINTER_REASON)
         if isinstance(path, str) and policy_protected(path, cwd):
             block(POLICY_REASON)
         if isinstance(path, str) and os.path.basename(path) == "project.json" and lessons.is_data_path(path, cwd):
