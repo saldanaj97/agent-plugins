@@ -229,7 +229,15 @@ class Phase3InstructionsTest(FactoryTestCase):
 
 
 class ChiefCalibrationGuardTest(GuardTestCase):
-    def test_calibration_commands_pass(self):
-        for cmd in ("agent-factory review sync", "agent-factory review calibrate",
-                    'agent-factory review audit --pr https://github.com/o/r/pull/12 --packet "$TMPDIR/risk-o-r-12.json"'):
-            self.assertAllowed(self.bash("chief", cmd))
+    AUDIT = 'agent-factory review audit --pr https://github.com/o/r/pull/12 --packet "$TMPDIR/risk-o-r-12.json"'
+    RELAX = 'agent-factory review relax --scope refactor --rule "skim refactors"'
+
+    def test_main_session_runs_calibration(self):
+        for cmd in ("agent-factory review sync", "agent-factory review calibrate", self.AUDIT, self.RELAX):
+            self.assertAllowed(self.bash(None, cmd), cmd)
+
+    def test_roles_cannot_record_audits_or_relax(self):
+        for role in ("worker-risk", "lead-eng", "brain"):
+            self.assertBlocked(self.bash(role, self.AUDIT), role)
+            self.assertBlocked(self.bash(role, self.RELAX), role)
+            self.assertAllowed(self.bash(role, "agent-factory review audit --json"), role)

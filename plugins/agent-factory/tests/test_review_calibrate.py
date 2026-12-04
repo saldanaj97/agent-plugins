@@ -182,7 +182,33 @@ class SyncTest(FactoryTestCase):
         n = len(gh.calls)
         rc.sync(gh=gh, now=NOW)
         self.assertEqual(len(doc(number=12)["overrides"]), 1)
-        self.assertEqual(len(gh.calls) - n, 1)  # merged and closed PRs are not read again
+        self.assertEqual(len(gh.calls) - n, 2)  # merged PRs are not read again; closed ones are
+
+    def test_reopened_pr_loses_its_closed_mark_and_can_merge(self):
+        stored(number=12)
+        rc.sync(gh=SyncGH({"repos/o/r/pulls/12": pr(state="closed")}), now=NOW)
+        self.assertIn("closed", doc())
+        rc.sync(gh=SyncGH({"repos/o/r/pulls/12": pr(state="closed", merged_at="2026-12-11T00:00:00Z",
+                                                     merge_sha="f" * 40)}), now=NOW)
+        self.assertIn("merge", doc())
+
+    def test_own_unfinished_label_write_is_not_an_override(self):
+        stored(number=12, tier="high", label_pending="high")
+        rc.sync(gh=SyncGH({"repos/o/r/pulls/12": pr(labels=["risk:low"])}), now=NOW)
+        self.assertNotIn("overrides", doc())
+
+    def test_failed_label_write_is_not_an_override_at_the_next_record(self):
+        class Failing(FakeGH):
+            def __call__(self, args, paginate=False):
+                if "-X" in args and "labels" in args[0]:
+                    raise AFError("gh api failed: HTTP 500")
+                return super().__call__(args, paginate)
+        with self.assertRaises(AFError):
+            review.record(packet(), URL, gh=Failing(DOCS_DIFF, labels=["risk:high"]))
+        self.assertEqual(doc()["label_pending"], "medium")
+        review.record(packet(), URL, gh=FakeGH(DOCS_DIFF, labels=["risk:high"]))
+        self.assertNotIn("overrides", doc())
+        self.assertNotIn("label_pending", doc())
 
     def test_merge_at_an_unclassified_head_is_not_a_low_merge(self):
         stored(number=12, tier="low")
@@ -252,6 +278,22 @@ class EscapeScanTest(FactoryTestCase):
         self.assertEqual(len(got), 2)
         self.assertTrue(res["done"])
 
+    def test_github_squashed_revert_is_a_revert(self):
+        (self.root / "a.py").write_text("1\n")
+        self.git("add", "a.py")
+        self.git("commit", "-q", "-m", 'Revert "Add feature (#12)" (#13)', "-m", "Reverts o/r#12",
+                 t=self.T0 + 86400)
+        res = rc.scan_escapes(self.merged_doc(), NOW)
+        self.assertEqual([e["type"] for e in res["escapes"]], ["revert"])
+
+    def test_shared_lockfile_alone_is_not_a_fix(self):
+        self.commit("package.json", "{}\n", "add deps", self.T0 - 100)
+        self.merge = self.commit("package.json", '{"a": 1}\n', "Add dep (#12)", self.T0)
+        self.commit("package.json", '{"a": 2}\n', "fix unrelated bug", self.T0 + 86400)
+        self.commit("x.py", "x\n", 'Revert "something else"', self.T0 + 2 * 86400)
+        res = rc.scan_escapes(self.merged_doc(), NOW)
+        self.assertEqual(res["escapes"], [])
+
     def test_corrective_commit_naming_the_pr(self):
         self.commit("c.py", "x\n", "Fix regression from #12", self.T0 + 86400)
         res = rc.scan_escapes(self.merged_doc(), NOW)
@@ -307,6 +349,13 @@ class AuditTest(FactoryTestCase):
         c = rc.calibrate(now=NOW)
         self.assertEqual((c["audit"]["done"], c["audit"]["high_findings"]), (1, 1))
         self.assertFalse(c["audit"]["met"])
+
+    def test_packet_for_another_head_is_refused(self):
+        stored(number=12, audit={"sampled": True, "head_sha": SHA})
+        p = packet()
+        p["pr"]["head_sha"] = "e" * 40
+        with self.assertRaisesRegex(AFError, "neither the PR's classified head"):
+            rc.audit_record(URL, packet=p)
 
     def test_cli_lists_and_records(self):
         stored(number=12, audit={"sampled": True, "head_sha": SHA})

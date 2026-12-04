@@ -302,6 +302,7 @@ def store(recorded, override=None, now=None) -> tuple:
         if not isinstance(doc.get("history"), list):
             doc["history"] = []
         doc.update({"repo": pr["repo"], "number": pr["number"], "url": pr.get("url"), "latest": pr["head_sha"]})
+        doc["label_pending"] = recorded["risk"]["tier"]  # cleared once set_label succeeds
         doc.pop("stale", None)  # record classifies the PR's current head, so no stale mark survives it
         doc["heads"][pr["head_sha"]] = recorded
         doc["history"].append({"head_sha": pr["head_sha"], "tier": recorded["risk"]["tier"],
@@ -398,13 +399,16 @@ def record(packet, url, dry_run=False, gh=None, global_path=None) -> dict:
     # read set_label needs anyway, before this record replaces it.
     labels = read_labels(gh, repo, number)
     _state, prior_tier, prior_head = stored_state(repo, number, head)
-    ov = rc.label_override(labels, prior_tier) if prior_head else None
+    prior = read_json(store_file(repo, number), None) or {}
+    # A label left by a record whose label write failed is ours, not a person's.
+    ov = rc.label_override(labels, prior_tier) if prior_head and not prior.get("label_pending") else None
     if ov:
         ov["head_sha"] = prior_head.lower()
     path, news = store(recorded, override=ov)
     result["stored"] = str(path)
     tier = recorded["risk"]["tier"]
     result["actions"] += set_label(gh, repo, number, tier, current=labels)
+    rc._update_doc(repo, number, lambda d: d.pop("label_pending", None) is not None)
     result["actions"].append(upsert_comment(gh, repo, number, body))
     risk = recorded["risk"]
     logs = [("review_classified",

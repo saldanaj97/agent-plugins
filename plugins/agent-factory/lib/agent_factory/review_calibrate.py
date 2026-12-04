@@ -37,6 +37,12 @@ DAY = 86400
 FINDINGS = ("none", "low", "medium", "high", "critical")
 AUDITORS = ("worker-risk", "worker-reviewer", "user")
 LABEL_PREFIX = "risk:"
+# A revert's subject, with the " (#n)" GitHub adds when the revert PR is squash-merged.
+REVERT_SUBJECT_RE = re.compile(r'^Revert "(.+)"(?:\s*\(#\d+\))?\s*$')
+# Files nearly every change touches: sharing one of them alone doesn't make a later fix a fix of this PR.
+COMMON_FILES = re.compile(r"(^|/)(package\.json|package-lock\.json|pnpm-lock\.yaml|yarn\.lock|bun\.lockb?|"
+                          r"Cargo\.lock|go\.sum|poetry\.lock|uv\.lock|Gemfile\.lock|composer\.lock|"
+                          r"CHANGELOG(\.md)?|README(\.md)?)$", re.IGNORECASE)
 
 
 # ------------------------------------------------------------------ pure helpers
@@ -152,10 +158,12 @@ def sync(gh=None, repo=None, now=None) -> dict:
         return {"lines": ["No classified pull requests stored."], "failed": False}
     for doc in docs:
         r, n = doc["repo"], doc["number"]
-        if doc.get("merge") or doc.get("closed"):
-            continue
+        if doc.get("merge"):
+            continue  # final; a closed PR is read again, since it can be reopened and merged
         try:
             pr = json.loads(gh([f"repos/{r}/pulls/{n}"]))
+            if not isinstance(pr, dict):
+                raise ValueError("not a pull request object")
         except (AFError, ValueError) as e:
             lines.append(f"{r}#{n}: could not read it from GitHub: {str(e)[:150]}")
             failed = True
@@ -183,8 +191,8 @@ def sync(gh=None, repo=None, now=None) -> dict:
             continue
         try:
             res = scan_escapes(doc, now)
-        except AFError as e:
-            res = {"note": str(e)[:200], "failed": True}
+        except Exception as e:  # a git error or timeout in one clone must not stop the other PRs
+            res = {"note": f"escape scan failed: {str(e)[:200]}", "failed": True, "tracked": True}
         failed = failed or bool(res.get("failed"))
         _update_doc(doc["repo"], doc["number"], lambda d: _apply_scan(d, res, stamp))
         tag = f"{doc['repo']}#{doc['number']}"
@@ -202,7 +210,8 @@ def _apply_pr(doc, pr, labels, stamp):
     out = {}
     tier = latest_tier(doc)
     head = (doc.get("latest") or "").lower()
-    ov = label_override(labels, tier)
+    # While a record's own label write is unfinished, the label is ours and stale, not a person's.
+    ov = None if doc.get("label_pending") else label_override(labels, tier)
     if ov and add_override(doc, head, ov, "sync", stamp):
         out.update(override=ov, head=head)
     if pr.get("merged_at") or pr.get("merged"):
@@ -212,8 +221,11 @@ def _apply_pr(doc, pr, labels, stamp):
                         "tier_at_merge": head_tier(doc, mh), "recorded_at": stamp}
         out["merge"] = doc["merge"]
     elif pr.get("state") == "closed":
-        doc["closed"] = {"closed_at": pr.get("closed_at"), "recorded_at": stamp}
-        out["closed"] = doc["closed"]
+        if not doc.get("closed"):
+            doc["closed"] = {"closed_at": pr.get("closed_at"), "recorded_at": stamp}
+            out["closed"] = doc["closed"]
+    elif doc.pop("closed", None):
+        out["reopened"] = True
     return out
 
 
@@ -285,9 +297,11 @@ def scan_escapes(doc, now) -> dict:
     mfiles = set(vl._files(root, merge_rows[0])) if merge_rows else set()
     pr_head = (m.get("head_sha") or "").lower()
     pr_ref = re.compile(rf"(?<![\w/])#{int(doc['number'])}\b")
-    rows = vl._log(root, "--first-parent", f"-n{vl.MAX_COMMITS}", f"{sha}..{ref}")
+    rows = vl._log(root, "--first-parent", f"--until={end}", f"-n{vl.MAX_COMMITS}", f"{sha}..{ref}")
+    capped = len(rows) >= vl.MAX_COMMITS
     rows.reverse()
     escapes = []
+    reverts_pr = re.compile(rf"^Reverts\s+{re.escape(doc['repo'])}#{int(doc['number'])}\b", re.M | re.I)
     for c in rows:
         if c["time"] > end:
             continue
@@ -295,14 +309,14 @@ def scan_escapes(doc, now) -> dict:
         rv = vl.REVERT_SHA_RE.search(c["body"])
         reverted = bool(rv) and any(x and (x.startswith(rv.group(1).lower()) or rv.group(1).lower().startswith(x))
                                     for x in (sha, pr_head))
-        sm = vl.REVERT_SUBJECT_RE.match(c["subject"])
-        if reverted or (sm and msub and sm.group(1) == msub):
+        sm = REVERT_SUBJECT_RE.match(c["subject"])
+        if reverted or (sm and msub and sm.group(1) == msub) or reverts_pr.search(c["body"]):
             escapes.append({"type": "revert", "sha": c["sha"], "subject": c["subject"][:200],
                             "days_after": days, "files": sorted(mfiles)[:vl.MAX_FILES]})
             continue
-        if not vl.FIX_RE.search(c["subject"]):
-            continue
-        shared = sorted(set(vl._files(root, c)) & mfiles)
+        if sm or not vl.FIX_RE.search(c["subject"]):
+            continue  # a revert of some other change is not a fix of this one
+        shared = sorted(f for f in set(vl._files(root, c)) & mfiles if not COMMON_FILES.search(f))
         names_pr = bool(pr_ref.search(c["subject"] + "\n" + c["body"])) and not c["subject"].endswith(
             f"(#{doc['number']})")
         if shared or names_pr:
@@ -310,6 +324,9 @@ def scan_escapes(doc, now) -> dict:
                             "files": shared[:vl.MAX_FILES]})
     tip_rows = vl._log(root, "-1", ref)
     past = bool(tip_rows) and tip_rows[0]["time"] > end
+    if capped:
+        return {"escapes": escapes, "done": False, "tracked": True, "failed": True,
+                "note": f"more than {vl.MAX_COMMITS} commits in the window; the scan is incomplete"}
     return {"escapes": escapes, "done": (nowt > end and past) or give_up, "tracked": True}
 
 
@@ -368,7 +385,14 @@ def audit_record(url, packet=None, tier=None, max_finding=None, by=None, note=No
                           f"so the sample stays random")
         doc["audit"]["result"] = result
         return result
-    if _update_doc(repo, number, fn) is None:
+    def fn_checked(doc):
+        heads = {(doc.get("latest") or "").lower(), ((doc.get("merge") or {}).get("head_sha") or "").lower()}
+        heads.discard("")
+        if head and not any(h.startswith(head) or head.startswith(h) for h in heads):
+            raise AFError(f"the audit packet judged {head[:12]}, which is neither the PR's classified head nor "
+                          f"its merged head; audit the current head")
+        return fn(doc)
+    if _update_doc(repo, number, fn_checked) is None:
         raise AFError(f"{repo}#{number} has no stored classification")
     warn = emit("review_audit", f"Audit of {repo}#{number}: auditor's tier {tier}, highest finding {max_finding}.",
                 repo, {"repo": repo, "number": number, "url": clean, "action": "result", **result})
