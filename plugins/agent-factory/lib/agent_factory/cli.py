@@ -493,6 +493,60 @@ def cmd_review(a):
         else:
             _out(rb.format_backtest(b))
         return 0
+    from . import review_calibrate as rc
+    if a.rcmd == "sync":
+        r = rc.sync(repo=a.repo)
+        if a.json:
+            _json(r)
+        else:
+            for line in r["lines"]:
+                _out(line)
+        return 1 if r["failed"] else 0
+    if a.rcmd == "calibrate":
+        c = rc.calibrate(days=a.days)
+        if a.json:
+            _json(c)
+        else:
+            _out(rc.format_calibrate(c))
+        return 0
+    if a.rcmd == "audit":
+        if not a.pr:
+            if a.packet or a.tier or a.max_finding:
+                raise AFError("give --pr with the audit result")
+            items = rc.audit_list()
+            if a.json:
+                _json(items)
+            elif not items:
+                _out("No pull requests sampled for audit.")
+            else:
+                for i in items:
+                    res = i["result"]
+                    _out(f"{i['status']:<8} {i['url'] or i['repo'] + '#' + str(i['number'])}"
+                         + (f"  auditor's tier {res['tier']}, highest finding {res['max_finding']} ({res['by']})"
+                            if res else ""))
+            return 0
+        packet = review.load_packet(a.packet) if a.packet else None
+        if packet is not None and (a.tier or a.max_finding):
+            raise AFError("give --packet or --tier with --max-finding, not both")
+        r = rc.audit_record(a.pr, packet=packet, tier=a.tier, max_finding=a.max_finding, by=a.by, note=a.note)
+        if a.json:
+            _json(r)
+        else:
+            res = r["result"]
+            _out(f"{r['repo']}#{r['number']}: audit recorded: auditor's tier {res['tier']}, highest finding "
+                 f"{res['max_finding']} ({res['by']})" + ("; a high finding: tighten" if res["high_finding"] else ""))
+            for w in r["warnings"]:
+                _out("warning: " + w)
+        return 0
+    if a.rcmd == "relax":
+        r = rc.relax(a.scope, a.rule, why=a.why)
+        if a.json:
+            _json(r)
+        else:
+            _out(f"proposed lesson {r['lesson']}: relaxation for {r['scope']} ({r['prs']} classified PRs, "
+                 f"{r['merges_tracked']} merges tracked). It waits for the user: agent-factory lesson accept "
+                 f"{r['lesson']}")
+        return 0
     return 2
 
 
@@ -681,7 +735,7 @@ def build_parser():
     es = x.add_subparsers(dest="evcmd", metavar="<add>")
     es.required = True
     x = es.add_parser("add")
-    x.add_argument("--kind", required=True, choices=events.KINDS)
+    x.add_argument("--kind", required=True, choices=events.ADDABLE_KINDS)
     x.add_argument("--text", required=True, help="the text, or - to read stdin")
     x.add_argument("--meta")
     x.add_argument("--agent-type")
@@ -744,7 +798,7 @@ def build_parser():
     x.add_argument("--project", help="only this project's pull requests")
 
     rv = sub.add_parser("review", help="risk-adaptive review (docs/risk-review.md)")
-    rvs = rv.add_subparsers(dest="rcmd", metavar="<floor|record|queue|backtest>")
+    rvs = rv.add_subparsers(dest="rcmd", metavar="<floor|record|queue|backtest|sync|calibrate|audit|relax>")
     rvs.required = True
     x = rvs.add_parser("floor", help="the lowest risk tier a change can get under the global and repo policy")
     x.add_argument("--diff", help="a unified diff file, or - for stdin")
@@ -772,6 +826,34 @@ def build_parser():
     x.add_argument("--limit", type=int, default=30, help="closed pull requests per repo (default 30)")
     x.add_argument("--refresh", action="store_true", help="fetch cached pull requests again")
     x.add_argument("--offline", action="store_true", help="re-floor the cached set; no GitHub calls")
+    x.add_argument("--json", action="store_true")
+    x = rvs.add_parser("sync", help="read each classified PR once (read-only GitHub): record a person's change of "
+                                    "its risk label as an override and its merge or close; then find reverts and "
+                                    "quick fixes of merged ones in the local clone (vcs.level local or higher)")
+    x.add_argument("--repo", help="only this owner/name")
+    x.add_argument("--json", action="store_true")
+    x = rvs.add_parser("calibrate", help="the weekly calibration report from the stored classifications: overrides, "
+                                         "escaped defects on low-tier merges, audits, experimental low candidates "
+                                         "(reads only; run review sync first)")
+    x.add_argument("--days", type=int, default=7, help="the recent window for new classifications (default 7)")
+    x.add_argument("--json", action="store_true")
+    x = rvs.add_parser("audit", help="list the low-tier PRs sampled for the random audit, or with --pr record one's "
+                                     "result from a fresh worker-risk packet or --tier and --max-finding")
+    x.add_argument("--pr", help="the sampled pull request URL")
+    x.add_argument("--packet", help="a fresh worker-risk packet for it (file, or - for stdin)")
+    x.add_argument("--tier", choices=("low", "medium", "high", "critical"), help="the auditor's tier")
+    x.add_argument("--max-finding", choices=("none", "low", "medium", "high", "critical"),
+                   help="the most severe finding")
+    x.add_argument("--by", choices=("worker-risk", "worker-reviewer", "user"), help="who audited (default: "
+                                                                                    "worker-risk with --packet, else user)")
+    x.add_argument("--note", help="one line about the result")
+    x.add_argument("--json", action="store_true")
+    x = rvs.add_parser("relax", help="file a policy relaxation as a proposed lesson that loosens skip-review; refused "
+                                     "without the evidence docs/risk-review.md section 8 asks for")
+    x.add_argument("--scope", required=True, help="an experimental class (bug_fix, dependency_update, refactor, "
+                                                  "cosmetic_ui, ui_behavior), a repo-only category id, or low")
+    x.add_argument("--rule", required=True, help="the relaxation, one line")
+    x.add_argument("--why", help="the reason")
     x.add_argument("--json", action="store_true")
 
     vp = sub.add_parser("vcs", help="learn from version control history (opt-in per project: vcs.level)")

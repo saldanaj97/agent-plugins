@@ -247,9 +247,14 @@ def _lines(gh, path, jq):
     return out
 
 
-def set_label(gh, repo, number, tier) -> list:
-    current = [x.get("name") for x in json.loads(gh([f"repos/{repo}/issues/{number}/labels?per_page=100"]))
-               if isinstance(x, dict)]
+def read_labels(gh, repo, number) -> list:
+    return [x.get("name") for x in json.loads(gh([f"repos/{repo}/issues/{number}/labels?per_page=100"]))
+            if isinstance(x, dict)]
+
+
+def set_label(gh, repo, number, tier, current=None) -> list:
+    if current is None:
+        current = read_labels(gh, repo, number)
     add, remove = plan_labels(current, tier)
     done = []
     if add:
@@ -279,8 +284,14 @@ def upsert_comment(gh, repo, number, body) -> str:
     return f"comment created: {out.get('id', '?')}"
 
 
-def store(recorded) -> Path:
+def store(recorded, override=None, now=None) -> tuple:
+    """Store a recorded packet; returns (path, {"override": bool, "audit_sampled": bool}).
+
+    override: {head_sha, from, to, direction} a person set on the label before this record (phase 3).
+    A low tier picks the PR for the audit sample (review_calibrate.audit_pick) once; the pick stays."""
+    from . import review_calibrate as rc
     pr = recorded["pr"]
+    news = {"override": False, "audit_sampled": False}
     f = store_file(pr["repo"], pr["number"])
     paths.ensure_layout()
     f.parent.mkdir(parents=True, exist_ok=True)
@@ -295,8 +306,15 @@ def store(recorded) -> Path:
         doc["heads"][pr["head_sha"]] = recorded
         doc["history"].append({"head_sha": pr["head_sha"], "tier": recorded["risk"]["tier"],
                                "recorded_at": recorded["recorded_at"]})
+        if override:
+            ov = {k: override[k] for k in ("from", "to", "direction")}
+            news["override"] = rc.add_override(doc, override["head_sha"], ov, "record", now)
+        if (recorded.get("audit") or {}).get("sampled") and not isinstance(doc.get("audit"), dict):
+            doc["audit"] = {"sampled": True, "seed": rc.AUDIT_SEED, "head_sha": pr["head_sha"],
+                            "tier": recorded["risk"]["tier"], "picked_at": recorded["recorded_at"]}
+            news["audit_sampled"] = True
         write_json(f, doc)
-    return f
+    return f, news
 
 
 def mark_stale(repo, number, head_sha, now=None):
@@ -359,6 +377,10 @@ def record(packet, url, dry_run=False, gh=None, global_path=None) -> dict:
     recorded["pr"].update({"repo": repo, "number": number, "head_sha": head})
     recorded.setdefault("classified_at", now_iso())
     recorded["recorded_at"] = now_iso()
+    from . import review_calibrate as rc
+    # Phase 3 audit: a low tier is sampled 1 in 10, keyed by the PR so a later push keeps the pick.
+    sampled = recorded["risk"]["tier"] == "low" and rc.audit_pick(repo, number)
+    recorded["audit"] = {"sampled": bool(sampled)}
     body = rpk.render(recorded, clean_url + "/files")
     hits = secret_hits(body, global_path)
     if hits:
@@ -367,14 +389,47 @@ def record(packet, url, dry_run=False, gh=None, global_path=None) -> dict:
     result = {"pr": recorded["pr"], "tier": recorded["risk"]["tier"], "floor": report["floor"],
               "claimed_tier": recorded["risk"]["claimed_tier"], "escalations": recorded["risk"]["escalations"],
               "vcs_level": level, "warnings": report["warnings"], "comment": body, "actions": [],
-              "dry_run": bool(dry_run)}
+              "dry_run": bool(dry_run), "audit_sampled": bool(sampled)}
     if info.get("state") and info["state"] != "open":
         result["warnings"] = result["warnings"] + [f"the PR is {'merged' if info.get('merged') else info['state']}"]
     if dry_run:
         return result
-    result["stored"] = str(store(recorded))
-    result["actions"] += set_label(gh, repo, number, recorded["risk"]["tier"])
+    # A label a person changed since the last record is an override (phase 3): detect it from the label
+    # read set_label needs anyway, before this record replaces it.
+    labels = read_labels(gh, repo, number)
+    _state, prior_tier, prior_head = stored_state(repo, number, head)
+    ov = rc.label_override(labels, prior_tier) if prior_head else None
+    if ov:
+        ov["head_sha"] = prior_head.lower()
+    path, news = store(recorded, override=ov)
+    result["stored"] = str(path)
+    tier = recorded["risk"]["tier"]
+    result["actions"] += set_label(gh, repo, number, tier, current=labels)
     result["actions"].append(upsert_comment(gh, repo, number, body))
+    risk = recorded["risk"]
+    logs = [("review_classified",
+             f"Classified {repo}#{number} at {head[:12]}: risk {tier} (floor {risk['floor']}, judge said "
+             f"{risk['claimed_tier']}, confidence {risk['confidence']}).",
+             {"repo": repo, "number": number, "url": clean_url, "head_sha": head, "tier": tier,
+              "claimed_tier": risk["claimed_tier"], "floor": risk["floor"], "confidence": risk["confidence"],
+              "categories": [c["id"] for c in risk["categories"]], "escalations": risk["escalations"],
+              "experimental": risk.get("experimental"), "factory": bool(recorded["pr"].get("factory")),
+              "audit_sampled": bool(sampled), "vcs_level": level})]
+    if news["override"]:
+        result["override"] = ov
+        result["warnings"].append(f"the label was risk:{ov['to']}, not the recorded {ov['from']}: recorded as an "
+                                  f"override, and the label is now risk:{tier}")
+        logs.append(("review_override", f"A person changed {repo}#{number}'s risk label from {ov['from']} to "
+                                        f"{ov['to']}.",
+                     {"repo": repo, "number": number, "url": clean_url, **ov, "source": "record",
+                      "trust": "account"}))
+    if news["audit_sampled"]:
+        logs.append(("review_audit", f"{repo}#{number} (low) was picked for the random audit.",
+                     {"repo": repo, "number": number, "url": clean_url, "action": "sampled", "head_sha": head}))
+    for kind, text, meta in logs:
+        w = rc.emit(kind, text, repo, meta)
+        if w:
+            result["warnings"].append(w)
     return result
 
 
@@ -384,6 +439,8 @@ def format_record(r) -> str:
              f"(floor {r['floor']}, judge said {r['claimed_tier']}, vcs.level {r['vcs_level']})"]
     lines += ["raised: " + e for e in r["escalations"]]
     lines += ["warning: " + w for w in r["warnings"]]
+    if r.get("audit_sampled"):
+        lines.append("audit: this low-tier PR is in the 1-in-10 random audit sample (review audit lists it)")
     if r["dry_run"]:
         lines += ["dry run: nothing stored or posted. The comment would be:", "", r["comment"]]
     else:
