@@ -78,3 +78,66 @@ class WorkerRiskGuardTest(GuardTestCase):
     def test_dry_run_passes(self):
         cmd = 'agent-factory review record --dry-run --packet "$TMPDIR/risk-o-r-12.json" --pr https://github.com/o/r/pull/12'
         self.assertAllowed(self.bash("worker-risk", cmd))
+
+
+class LeadEngRiskTest(FactoryTestCase):
+    """Phase 2: lead-eng's preliminary tier, critical design stop, size forcing and dry-run classification."""
+
+    def setUp(self):
+        super().setUp()
+        self.text = (PLUGIN_ROOT / "agents" / "lead-eng.md").read_text(encoding="utf-8")
+        self.chief = (PLUGIN_ROOT / "skills" / "chief" / "SKILL.md").read_text(encoding="utf-8")
+
+    def section(self, title):
+        m = re.search(r"^## " + re.escape(title) + r"\n(.*?)(?=^## )", self.text, re.S | re.M)
+        self.assertIsNotNone(m, title)
+        return m.group(1)
+
+    def test_preliminary_floor_runs_before_the_implementer(self):
+        risk = self.section("Risk before the implementer")
+        self.assertIn("agent-factory review floor --paths <file> --json", risk)
+        self.assertIn("Before step 4", risk)
+        steps = self.section("How to run an assignment")
+        # The section that computes the tier comes before the steps that start the implementer.
+        self.assertLess(self.text.index("## Risk before the implementer"), self.text.index("## How to run an assignment"))
+        self.assertIn("Start one implementer", steps)
+
+    def test_critical_without_approval_stops_with_a_blocker(self):
+        risk = self.section("Risk before the implementer")
+        self.assertIn("Start no implementer", risk)
+        self.assertIn("Design approval needed", risk)
+        self.assertIn("Design approved: ...", risk)
+        self.assertIn("Only the chief writes the `Design approved:` line", risk)
+
+    def test_diff_floor_rechecks_size_and_approval_after_the_receipt(self):
+        steps = self.section("How to run an assignment")
+        self.assertIn("agent-factory review floor --base <base commit> --json", steps)
+        self.assertIn("min_size", steps)
+        self.assertIn("design_approval", steps)
+
+    def test_risk_high_forces_standard(self):
+        size = self.section("Size the work")
+        self.assertIn("`min_size`", size)
+        self.assertIn("at least standard", size)
+
+    def test_classification_is_dry_run_only(self):
+        steps = self.section("How to run an assignment")
+        self.assertIn("`agent-factory:worker-risk`", steps)
+        self.assertIn("agent-factory review record --dry-run --packet <path> --pr <pull request URL>", steps)
+        self.assertIn("Never run `review record` without `--dry-run`", steps)
+        bounds = self.section("Boundaries")
+        self.assertIn("only with `--dry-run`", bounds)
+        # No instruction to run record for real anywhere in lead-eng.
+        for m in re.finditer(r"review record(?! --dry-run)[^\n`]*", self.text):
+            self.assertNotRegex(m.group(0), r"--packet")
+
+    def test_min_size_matches_the_cli(self):
+        from agent_factory import review
+        self.assertEqual([review.min_size(t) for t in ("low", "medium", "high", "critical")],
+                         ["small", "small", "standard", "standard"])
+
+    def test_chief_handles_approval_and_recording(self):
+        self.assertIn("Design approval needed", self.chief)
+        self.assertIn("`Design approved: <their words, quoted> (<date>)`", self.chief)
+        self.assertIn("Never write that line yourself without their words", self.chief)
+        self.assertIn("offer once to record it", self.chief)
