@@ -254,8 +254,9 @@ def _compiled(patterns):
     return [re.compile(p, re.IGNORECASE) for p in patterns]
 
 
-def floor(diff_text, policy):
-    """The deterministic floor for a diff under a merged policy."""
+def floor(diff_text, policy, max_evidence=MAX_EVIDENCE):
+    """The deterministic floor for a diff under a merged policy. max_evidence caps each category's
+    evidence list (None keeps all; the backtest needs every pattern that fired)."""
     files = parse_diff(diff_text)
     if not files and (diff_text or "").strip():
         # Fail closed: text that isn't a git diff (plain diff -u, an error page) must not read as "no change".
@@ -283,7 +284,7 @@ def floor(diff_text, policy):
                         cat_floor = higher(cat_floor or "low", "critical" if kind == "critical_pattern" else c["floor"])
         if cat_floor:
             cats_out.append({"id": cid, "label": c.get("label", cid), "floor": cat_floor,
-                             "evidence": evidence[:MAX_EVIDENCE], "evidence_count": len(evidence)})
+                             "evidence": evidence[:max_evidence], "evidence_count": len(evidence)})
             result = higher(result, cat_floor)
     additions = sum(len(f["added"]) for f in files)
     deletions = sum(f["removed"] for f in files)

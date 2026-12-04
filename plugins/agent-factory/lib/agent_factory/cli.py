@@ -482,6 +482,14 @@ def cmd_review(a):
         else:
             _out(review.format_queue(q))
         return 0
+    if a.rcmd == "backtest":
+        from . import review_backtest as rb
+        b = rb.backtest(limit=a.limit, refresh=a.refresh, offline=a.offline)
+        if a.json:
+            _json(b)
+        else:
+            _out(rb.format_backtest(b))
+        return 0
     return 2
 
 
@@ -732,7 +740,7 @@ def build_parser():
     x.add_argument("--project", help="only this project's pull requests")
 
     rv = sub.add_parser("review", help="risk-adaptive review (docs/risk-review.md)")
-    rvs = rv.add_subparsers(dest="rcmd", metavar="<floor|record|queue>")
+    rvs = rv.add_subparsers(dest="rcmd", metavar="<floor|record|queue|backtest>")
     rvs.required = True
     x = rvs.add_parser("floor", help="the lowest risk tier a change can get under the global and repo policy")
     x.add_argument("--diff", help="a unified diff file, or - for stdin")
@@ -750,6 +758,12 @@ def build_parser():
     x.add_argument("--json", action="store_true")
     x = rvs.add_parser("queue", help="open pull requests in registered repos by risk tier (critical first), then "
                                      "project, oldest first; marks each classified, stale or unclassified")
+    x.add_argument("--json", action="store_true")
+    x = rvs.add_parser("backtest", help="floor the last closed pull requests of every registered repo (read-only), "
+                                        "cache them, and compare against labels in <data>/backtest/labels.json")
+    x.add_argument("--limit", type=int, default=30, help="closed pull requests per repo (default 30)")
+    x.add_argument("--refresh", action="store_true", help="fetch cached pull requests again")
+    x.add_argument("--offline", action="store_true", help="re-floor the cached set; no GitHub calls")
     x.add_argument("--json", action="store_true")
 
     vp = sub.add_parser("vcs", help="learn from version control history (opt-in per project: vcs.level)")
