@@ -143,6 +143,17 @@ class BacktestPatternTest(FactoryTestCase):
         self.assertIn("payments", self.cats(diff_for("src/features/billing/spend-guard.ts", ["x"]))[1])
         self.assertIn("payments", self.cats(diff_for("app/payments/refund.ts", ["x"]))[1])
 
+    def test_sync_engines_are_data_integrity(self):
+        for path in ("scripts/sync-tool.swift", "tools/data_sync.py", "src/sync.ts"):
+            self.assertEqual(self.cats(diff_for(path, ["x"])), ("high", ["data-integrity"]), path)
+        for path in ("src/async-queue.ts", "src/syncfusion.ts"):
+            self.assertEqual(self.cats(diff_for(path, ["x"]))[0], "low", path)
+
+    def test_secret_env_var_names_are_secrets(self):
+        self.assertIn("secrets", self.cats(diff_for("worker/README.md", ["the child gets no ANTHROPIC_API_KEY"]))[1])
+        self.assertIn("secrets", self.cats(diff_for("src/env.ts", ["const s = env.WEBHOOK_SECRET"]))[1])
+        self.assertEqual(self.cats(diff_for("src/a.ts", ["const api_key_label = 'Key'", "MAX_TOKENS = 4"]))[0], "low")
+
     def test_request_signature_files_are_auth(self):
         self.assertEqual(self.cats(diff_for("tests/http/signature.spec.ts", [], removed=6)), ("high", ["auth"]))
         self.assertIn("auth", self.cats(diff_for("src/webhookSignature.ts", ["x"]))[1])
@@ -156,9 +167,12 @@ class NotInTestsTest(FactoryTestCase):
         return r["floor"], [c["id"] for c in r["categories"]]
 
     def test_truncate_needs_sql_form(self):
-        self.assertEqual(self.cats(diff_for("ui/View.swift", ["// labels truncate at these sizes"]))[0], "low")
-        self.assertEqual(self.cats(diff_for("db/reset.sql", ["TRUNCATE TABLE users;"]))[0], "critical")
-        self.assertEqual(self.cats(diff_for("db/reset.ts", ["await sql`truncate users;`"]))[0], "critical")
+        for prose in ("// labels truncate at these sizes", "(names truncate there), and a row",
+                      "we truncate the title to 40 chars", "Text truncates long names"):
+            self.assertEqual(self.cats(diff_for("ui/View.swift", [prose]))[0], "low", prose)
+        for sql in ("TRUNCATE TABLE users;", "await sql`truncate users;`", "TRUNCATE users CASCADE;",
+                    'truncate "User" cascade', "TRUNCATE a, b;", "TRUNCATE users RESTART IDENTITY"):
+            self.assertEqual(self.cats(diff_for("db/reset.ts", [sql]))[0], "critical", sql)
 
     def test_remove_pattern_skips_tests_but_not_source(self):
         line = ["try FileManager.default.removeItem(at: url)"]
@@ -167,10 +181,12 @@ class NotInTestsTest(FactoryTestCase):
 
     def test_name_globs_skip_test_files(self):
         for path in ("tests/unit/secrets-sync.spec.ts", "tests/db-migration.spec.ts", "tests/app/pricing/Table.spec.tsx",
-                     "Tests/SessionTests.swift"):
+                     "tests/helpers/bootstrap-sync.spec.ts"):
             self.assertEqual(self.cats(diff_for(path, ["x"]))[0], "low", path)
         for path in ("scripts/secrets-sync.ts", "src/db-migration.ts", "src/pricing.ts", "src/session.ts"):
             self.assertEqual(self.cats(diff_for(path, ["x"]))[0], "high", path)
+        # Session tests stay protected: pruning one can hide an auth regression.
+        self.assertEqual(self.cats(diff_for("Tests/SessionTests.swift", [], removed=3)), ("high", ["auth"]))
 
     def test_critical_patterns_still_fire_in_tests(self):
         self.assertEqual(self.cats(diff_for("tests/db.spec.ts", ["DROP TABLE users"]))[0], "critical")
