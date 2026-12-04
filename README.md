@@ -17,6 +17,12 @@ claude plugin install repo-knowledge-builder@agent-plugins
 
 You can install either plugin on its own; neither depends on the other. Each plugin's README covers setup, settings and limits.
 
+### Agent-factory in Codex
+
+Install `agent-factory@agent-plugins` from this marketplace in Codex, then review and trust its hooks in Codex settings. The Codex plugin shares the factory data folder, project registrations, lesson context and prompt signals with Claude Code. In registered projects, both runtimes record prompts and queue standing rules for the brain. The team panel, role guards, subagent hooks and interactive proposal workflow belong to Claude Code.
+
+The Codex manifest explicitly loads `hooks/codex.json`. When a shared hook registration changes in `hooks/hooks.json`, run `python3 plugins/agent-factory/hooks/build_codex_manifest.py` and commit the generated file. The agent-factory test suite checks that it stays in sync.
+
 ## Update
 
 ```sh

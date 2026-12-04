@@ -14,7 +14,7 @@ import os
 import shlex
 from datetime import datetime, timezone
 
-from _common import PLUGIN_ROOT, emit_context, read_input, registered_project, run
+from _common import IS_CODEX, PLUGIN_ROOT, emit_context, read_input, registered_project, run
 
 NUDGE_PENDING = 15
 NUDGE_AGE_HOURS = 24
@@ -73,6 +73,29 @@ def main():
     data = read_input()
     from agent_factory import api
 
+    if not IS_CODEX:
+        setup_claude_session(api)
+
+    key = registered_project(api, data.get("cwd") or os.getcwd())
+    if not key:
+        return
+    line = api.status_line(key, mark_seen=True) or ""
+    lessons = ""
+    try:
+        # Lessons for this session, plus the state the refresh hook compares later prompts with.
+        session = data.get("session_id")
+        lessons = api.session_context_text(
+            key, session if isinstance(session, str) else None, line, claude_workflow=not IS_CODEX,
+        )
+    except Exception:
+        pass
+    parts = [line, lessons]
+    if not IS_CODEX:
+        parts.append(nudge(api, key))
+    emit_context("SessionStart", "\n".join(p for p in parts if p))
+
+
+def setup_claude_session(api):
     # Sync the pointer first: a stale one would otherwise decide the folder exported below.
     # Each step on its own: a failed pointer write must not stop the export.
     try:
@@ -99,20 +122,6 @@ def main():
         team.link_bin(str(PLUGIN_ROOT))
     except Exception:
         pass
-
-    key = registered_project(api, data.get("cwd") or os.getcwd())
-    if not key:
-        return
-    line = api.status_line(key, mark_seen=True) or ""
-    lessons = ""
-    try:
-        # Lessons for this session, plus the state the refresh hook compares later prompts with.
-        session = data.get("session_id")
-        lessons = api.session_context_text(key, session if isinstance(session, str) else None, line)
-    except Exception:
-        pass
-    parts = [line, lessons, nudge(api, key)]
-    emit_context("SessionStart", "\n".join(p for p in parts if p))
 
 
 run(main)

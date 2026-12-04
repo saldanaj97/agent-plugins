@@ -1,0 +1,5 @@
+{
+  "name": "agent-factory",
+  "description": "Share agent-factory project context and learned preferences with Codex.",
+  "hooks": "./hooks/codex.json"
+}

@@ -9,7 +9,7 @@ import sys
 
 sys.dont_write_bytecode = True  # keep the plugin folder free of __pycache__
 
-from _common import emit_context, factory_role, read_input, registered_project, run
+from _common import IS_CODEX, emit_context, factory_role, read_input, registered_project, run
 
 
 def main():
@@ -21,17 +21,17 @@ def main():
         return
     from agent_factory import api
 
-    try:
-        # The brain_runs option reaches hooks only; record it so the chief's CLI sees a
-        # change made in /config during the session.
-        api.record_brain_runs()
-    except Exception:
-        pass
+    if not IS_CODEX:
+        try:
+            # The brain_runs option reaches hooks only; record it for the chief's CLI.
+            api.record_brain_runs()
+        except Exception:
+            pass
     key = registered_project(api, data.get("cwd"))
     if not key:
         return
     line = api.status_line(key, mark_seen=False) or ""
-    text = api.session_refresh_text(key, session, line)
+    text = api.session_refresh_text(key, session, line, claude_workflow=not IS_CODEX)
     if text and line and line in text:
         try:
             api.status_line(key, mark_seen=True)

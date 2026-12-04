@@ -423,7 +423,7 @@ def _save_session_state(path, picked, line):
     write_json(path, {"lessons": _snapshot(picked), "status_line": line or ""})
 
 
-def session_context_text(project=None, session_id=None, status_line="") -> str:
+def session_context_text(project=None, session_id=None, status_line="", *, claude_workflow=True) -> str:
     """The injection text for the main session, empty when nothing applies. Updates
     last_applied. With a session id it also records what was injected, so that
     session_refresh_text can tell later what changed."""
@@ -440,13 +440,13 @@ def session_context_text(project=None, session_id=None, status_line="") -> str:
     if picked:
         _touch_applied([l["id"] for l in picked])
         lines = [CONTEXT_HEADER] + [_bullet(l) for l in picked]
-    ask = ask_text(project)
+    ask = ask_text(project) if claude_workflow else ""
     if ask:
         lines.append(ask)
     return "\n".join(lines)
 
 
-def session_refresh_text(project, session_id, status_line="") -> str:
+def session_refresh_text(project, session_id, status_line="", *, claude_workflow=True) -> str:
     """What changed for this session since it last loaded lessons, empty when nothing did.
     status_line is shown once, when it differs from the last one shown. A session with no
     saved state (it started before this was recorded) gets a baseline and no text."""
@@ -475,12 +475,13 @@ def session_refresh_text(project, session_id, status_line="") -> str:
         if gone:
             parts.append("No longer apply, stop following them:")
             parts += ["- " + str((o or {}).get("rule") or i) for o, i in gone]
-        parts.append("If you are the chief of staff in this session, pass what concerns a running lead to it with SendMessage.")
+        if claude_workflow:
+            parts.append("If you are the chief of staff in this session, pass what concerns a running lead to it with SendMessage.")
         _touch_applied([l["id"] for l in changed])
     if status_line and status_line != shown_line:
         parts.append(status_line)
         shown_line = status_line
-    ask = ask_text(project)
+    ask = ask_text(project) if claude_workflow else ""
     if ask:
         parts.append(ask)
     if not parts:

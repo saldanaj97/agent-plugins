@@ -11,7 +11,7 @@ sys.dont_write_bytecode = True  # keep the plugin folder free of __pycache__
 
 import re
 
-from _common import emit_context, factory_role, read_input, registered_project, run
+from _common import IS_CODEX, emit_context, factory_role, read_input, registered_project, run
 
 PASTED = re.compile(r"<pasted_content id=\"[^\"]*\">[\s\S]*?</pasted_content id=\"[^\"]*\">")
 FENCED = re.compile(r"```[\s\S]*?(```|$)")
@@ -133,7 +133,8 @@ def main():
         )
         # Turn it into a lesson now, not at the next session's start, so a rule that needs the
         # user's yes is asked about while they still remember saying it.
-        emit_context("UserPromptSubmit", BRAIN_NOW)
+        context = "The user's prompt states a standing rule. Follow it in this session."
+        emit_context("UserPromptSubmit", context if IS_CODEX else BRAIN_NOW)
 
 
 run(main)
