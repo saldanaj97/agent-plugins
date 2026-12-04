@@ -8,6 +8,11 @@ command and a repository's own hooks (such as the PR quiz) still run on it.
 
 The ticket folder is protected by the guard: no factory role may write there except through this CLI.
 
+The refresh fails closed: when the project's clone is missing, the fetch fails, the sync fails, or a low-tier or
+agent merge still inside its revert window has no escaped-defect tracking (vcs.level off, clone missing, merge
+commit not on the default branch), the gate waits for the user with that reason, because a revert of that merge
+could not be seen. Nothing but the chief's `review sync` refreshed these records before, and it never fetched.
+
 What the gate requires, in order (the first failures are all reported, so one run shows every reason):
 1. The PR is the factory's own: `prs track` recorded it.
 2. Auto-merge is allowed for the project (`project set auto_merge=off|low|medium`, default low), and no
@@ -136,8 +141,61 @@ def _merge_method(repo_info):
     return "--merge"
 
 
-def gate(url, gh=None, now=None) -> dict:
-    """Check every condition; write a ticket only when all pass. Never merges and never writes to GitHub."""
+def _fetch_clone(root):
+    """git fetch in the project's clone. None on success, else why it failed."""
+    from . import vcs_local as vl
+    try:
+        if not vl._ok(root, "remote", "get-url", "origin"):
+            return "no origin remote to fetch"
+        vl._run(root, "fetch", "--quiet", timeout=180)
+    except vl._GitError as e:
+        return str(e)[:200]
+    return None
+
+
+def _refresh(repo, gh, now_stamp, fetch):
+    """Fetch the project's clone and run the repo-scoped sync, so merges and reverts are current before the
+    tripwires are read. Returns the reasons (empty when everything is fresh and escaped defects are tracked)."""
+    from pathlib import Path
+    from . import review_calibrate as rc
+    from . import vcs_local as vl
+    reasons = []
+    at = parse_iso(now_stamp) or datetime.datetime.now(datetime.timezone.utc)
+    root, _level = rc._clone_for(repo)
+    if not root:
+        reasons.append(f"no registered project for {repo}: its clone can't be refreshed, so reverts can't be checked")
+    elif not Path(str(root)).is_dir() or not vl._ok(root, "rev-parse", "--git-dir"):
+        reasons.append(f"the project's clone is missing or not a git repository ({root}): it can't be refreshed, "
+                       "so reverts can't be checked")
+    else:
+        err = (fetch or _fetch_clone)(root)
+        if err:
+            reasons.append(f"could not fetch the project's clone ({str(err)[:150]}): reverts since the last "
+                           "fetch can't be seen")
+    try:
+        res = rc.sync(gh=gh, repo=repo, now=at)
+        if res.get("failed"):
+            lines = "; ".join(str(x)[:150] for x in (res.get("lines") or [])[:3])
+            reasons.append(f"could not refresh this repository's merge and revert records (review sync "
+                           f"failed): {lines}")
+    except Exception as e:  # the refresh must never crash the gate: an unrefreshed store waits for the user
+        reasons.append(f"could not refresh this repository's merge and revert records: {str(e)[:150]}")
+    for d in rc.load_docs(repo):
+        m = d.get("merge") or {}
+        sc = d.get("escape_scan") or {}
+        if not (m.get("tier_at_merge") == "low" or m.get("by_agent")) or sc.get("tracked"):
+            continue
+        t0 = parse_iso(m.get("merged_at"))
+        if t0 is None or at > t0 + datetime.timedelta(days=rc.FIX_WINDOW_DAYS):
+            continue  # a revert after the window doesn't count, so an untracked old merge doesn't block
+        reasons.append(f"escaped defects aren't tracked for {d['repo']}#{d['number']} "
+                       f"({str(sc.get('note') or 'no scan recorded')[:150]}): a revert of it can't be seen")
+    return reasons
+
+
+def gate(url, gh=None, now=None, fetch=None) -> dict:
+    """Check every condition; write a ticket only when all pass. Never merges and never writes to GitHub.
+    `fetch(root)` returns None on success or an error string (tests inject it)."""
     from . import prs, review
     from .review_calibrate import audit_status
     gh = gh or review._default_gh
@@ -154,6 +212,7 @@ def gate(url, gh=None, now=None) -> dict:
     out.update(project=project, mode=mode, allowed_tiers=list(tiers))
     if not tiers:
         reasons.append("auto-merge is off for this project (`project set auto_merge`)")
+    reasons += _refresh(repo, gh, now or now_iso(), fetch)
     trips = tripwires(repo, since)
     if trips:
         reasons += [f"tripwire: {t}; agent merges stay off in this repo until the user sets auto_merge again"

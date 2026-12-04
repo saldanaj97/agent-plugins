@@ -3,13 +3,17 @@ GitHub is a fake; nothing here touches a real PR or merges anything."""
 import datetime
 import json
 import os
+import re
+import shutil
+import subprocess
+from unittest import mock
 
 from helpers import FactoryTestCase
 from test_guard import GuardTestCase
 from test_review_calibrate import stored
 
 from agent_factory import lessons, paths, prs, projects, review, review_calibrate as rc, review_gate as rg
-from agent_factory.util import write_json
+from agent_factory.util import AFError, write_json
 
 SHA = "a" * 40
 OTHER = "b" * 40
@@ -20,9 +24,11 @@ MERGE = f"gh pr merge {URL} --match-head-commit {SHA} --merge"
 class GateGH:
     """Answers the gate's read-only calls."""
 
-    def __init__(self, head=SHA, state="open", draft=False, mergeable="clean", ci="green", unresolved=0):
+    def __init__(self, head=SHA, state="open", draft=False, mergeable="clean", ci="green", unresolved=0,
+                 others=None):
         self.head, self.state, self.draft, self.mergeable, self.ci, self.unresolved = (
             head, state, draft, mergeable, ci, unresolved)
+        self.others = others or {}  # number -> pull request JSON, for the other stored PRs the sync reads
         self.calls = []
 
     def __call__(self, args, paginate=False):
@@ -31,6 +37,11 @@ class GateGH:
         if path == "repos/o/r/pulls/12":
             return json.dumps({"state": self.state, "draft": self.draft, "merged": False,
                                "mergeable_state": self.mergeable, "head": {"sha": self.head}})
+        m = re.fullmatch(r"repos/o/r/pulls/(\d+)", path)
+        if m:  # the repo-scoped sync reads every stored PR that isn't merged yet
+            if int(m.group(1)) not in self.others:
+                raise AFError("gh api failed: HTTP 404")
+            return json.dumps(self.others[int(m.group(1))])
         if path == "repos/o/r":
             return json.dumps({"allow_merge_commit": True, "allow_squash_merge": True})
         if path.startswith(f"repos/o/r/commits/{self.head}/check-runs"):
@@ -57,12 +68,13 @@ def track(url=URL):
 class GateCase(FactoryTestCase):
     def setUp(self):
         super().setUp()
-        self.key = self.register(self.make_repo(remote="git@github.com:o/r.git"))
+        self.root = self.make_repo(remote="git@github.com:o/r.git")
+        self.key = self.register(self.root)
         track()
 
-    def gate(self, **gh):
+    def gate(self, fetch=lambda root: None, now="2026-12-20T00:00:00Z", **gh):
         g = GateGH(**gh)
-        r = rg.gate(URL, gh=g, now="2026-12-20T00:00:00Z")
+        r = rg.gate(URL, gh=g, now=now, fetch=fetch)
         self.assertEqual(g.writes(), [], "the gate never writes to GitHub")
         return r
 
@@ -171,6 +183,175 @@ class GateTest(GateCase):
         self.assertTrue(any("tripwire" in x for x in r["reasons"]), r["reasons"])
         projects.set_field(self.key, "auto_merge", "low")  # set_at is now, after the revert was detected
         self.assertTrue(self.gate()["allowed"])
+
+
+def merged_pr(sha, head, at):
+    return {"state": "closed", "merged": True, "merged_at": at, "merge_commit_sha": sha, "labels": [],
+            "head": {"sha": head}, "base": {"ref": "main"}, "closed_at": at}
+
+
+class GateRefreshTest(GateCase):
+    """The gate fetches the clone and runs the repo-scoped sync before it reads tripwires, and fails closed."""
+
+    def agent_merge_doc(self, merge=None, **extra):
+        # What the gate leaves for a merged PR before any sync: agent_merge only, no merge, no escapes.
+        return stored(number=7, tier="low", head=OTHER, agent_merge={"head_sha": OTHER, "tier": "low"},
+                      **({"merge": merge} if merge else {}), **extra)
+
+    def test_failed_fetch_waits_with_the_reason(self):
+        stored(tier="low")
+        r = self.gate(fetch=lambda root: "could not resolve host")
+        self.assertFalse(r["allowed"])
+        self.assertTrue(any("could not fetch the project's clone (could not resolve host)" in x
+                            and "can't be seen" in x for x in r["reasons"]), r["reasons"])
+        self.assertFalse(rg.ticket_file("o/r", 12).exists())
+
+    def test_the_real_fetch_fails_closed_without_an_origin_remote(self):
+        subprocess.run(["git", "-C", str(self.root), "remote", "remove", "origin"], check=True)
+        stored(tier="low")
+        r = self.gate(fetch=rg._fetch_clone)
+        self.assertTrue(any("no origin remote" in x for x in r["reasons"]), r["reasons"])
+
+    def test_failed_sync_waits_with_the_reason(self):
+        stored(tier="low")
+        self.agent_merge_doc()  # GitHub (the fake) can't answer for PR 7
+        r = self.gate()
+        self.assertFalse(r["allowed"])
+        self.assertTrue(any("review sync failed" in x and "o/r#7" in x for x in r["reasons"]), r["reasons"])
+
+    def test_sync_crash_waits(self):
+        stored(tier="low")
+        with mock.patch.object(rc, "sync", side_effect=OSError("disk full")):
+            r = self.gate()
+        self.assertTrue(any("could not refresh" in x and "disk full" in x for x in r["reasons"]), r["reasons"])
+
+    def test_missing_clone_waits(self):
+        stored(tier="low")
+        shutil.rmtree(self.root)
+        r = self.gate()
+        self.assertFalse(r["allowed"])
+        self.assertTrue(any("clone is missing" in x for x in r["reasons"]), r["reasons"])
+
+    def test_no_registered_project_waits(self):
+        def down(args, paginate=False):
+            raise AFError("gh api failed: HTTP 404")
+        url = "https://github.com/p/q/pull/3"
+        write_json(prs.store_path(), {"tracked": {"p/q#3": {"url": url}}})
+        r = rg.gate(url, gh=down, now="2026-12-20T00:00:00Z", fetch=lambda root: None)
+        self.assertFalse(r["allowed"])
+        self.assertTrue(any("no registered project for p/q" in x for x in r["reasons"]), r["reasons"])
+
+    def merged_in_window(self, merged_at):
+        return self.agent_merge_doc(merge={"merged_at": merged_at, "merge_commit_sha": "d" * 40,
+                                           "head_sha": OTHER, "tier_at_merge": "low", "by_agent": True})
+
+    def test_untracked_agent_merge_inside_its_window_waits(self):
+        projects.set_field(self.key, "vcs.level", "off")
+        stored(tier="low")
+        self.merged_in_window("2026-12-18T00:00:00Z")
+        r = self.gate()
+        self.assertFalse(r["allowed"])
+        self.assertTrue(any("escaped defects aren't tracked for o/r#7" in x and "vcs.level off" in x
+                            for x in r["reasons"]), r["reasons"])
+
+    def test_a_finished_but_untracked_scan_inside_the_window_waits(self):
+        # No merge commit recorded: scan_escapes says done and not tracked, which must not pass silently.
+        stored(tier="low")
+        self.agent_merge_doc(merge={"merged_at": "2026-12-18T00:00:00Z", "head_sha": OTHER,
+                                    "tier_at_merge": "low", "by_agent": True})
+        r = self.gate()
+        self.assertTrue(any("aren't tracked for o/r#7" in x and "no merge commit" in x
+                            for x in r["reasons"]), r["reasons"])
+
+    def test_untracked_merge_past_its_window_does_not_block(self):
+        projects.set_field(self.key, "vcs.level", "off")
+        stored(tier="low")
+        self.merged_in_window("2026-12-01T00:00:00Z")
+        r = self.gate()
+        self.assertFalse(any("aren't tracked" in x for x in r["reasons"]), r["reasons"])
+        self.assertTrue(r["allowed"], r["reasons"])
+
+    def test_untracked_medium_merge_by_a_person_does_not_block(self):
+        projects.set_field(self.key, "vcs.level", "off")
+        stored(tier="low")
+        stored(number=7, tier="medium", merge={"merged_at": "2026-12-18T00:00:00Z", "merge_commit_sha": "d" * 40,
+                                               "head_sha": OTHER, "tier_at_merge": "medium", "by_agent": False})
+        self.assertTrue(self.gate()["allowed"])
+
+
+class GateRevertTest(FactoryTestCase):
+    """A real throwaway origin and clone: a revert of an agent merge blocks the next gate with no manual sync."""
+
+    T0 = int(datetime.datetime(2026, 12, 18, tzinfo=datetime.timezone.utc).timestamp())
+
+    def git(self, root, *args, t=None):
+        env = dict(os.environ)
+        if t is not None:
+            env["GIT_AUTHOR_DATE"] = env["GIT_COMMITTER_DATE"] = f"@{t} +0000"
+        env.update(GIT_AUTHOR_NAME="u", GIT_AUTHOR_EMAIL="u@x", GIT_COMMITTER_NAME="u", GIT_COMMITTER_EMAIL="u@x")
+        return subprocess.run(["git", "-C", str(root), *args], check=True, capture_output=True,
+                              text=True, env=env).stdout.strip()
+
+    def commit(self, path, text, msg, t):
+        (self.seed / path).write_text(text)
+        self.git(self.seed, "add", path)
+        self.git(self.seed, "commit", "-q", "-m", msg, t=t)
+        return self.git(self.seed, "rev-parse", "HEAD")
+
+    def setUp(self):
+        super().setUp()
+        # The bare origin's path ends in o/r.git, so the registered clone resolves to the repo o/r.
+        self.origin = self.tmp / "o" / "r.git"
+        self.origin.parent.mkdir()
+        subprocess.run(["git", "init", "-q", "--bare", "-b", "main", str(self.origin)], check=True)
+        self.seed = self.tmp / "seed"
+        subprocess.run(["git", "init", "-q", "-b", "main", str(self.seed)], check=True)
+        self.git(self.seed, "remote", "add", "origin", str(self.origin))
+        self.commit("a.py", "1\n", "init", self.T0 - 86400)
+        self.merge = self.commit("a.py", "2\n", "Add feature (#7)", self.T0)
+        self.git(self.seed, "push", "-q", "origin", "main")
+        self.clone = self.tmp / "clone"
+        subprocess.run(["git", "clone", "-q", str(self.origin), str(self.clone)], check=True)
+        self.key = self.register(self.clone, vcs_level="local")
+        track()
+        # PR 7 was merged by the gate's ticket; nothing has recorded the merge, as in the real failure.
+        stored(number=7, tier="low", head=OTHER, agent_merge={"head_sha": OTHER, "tier": "low"})
+        stored(tier="low")
+
+    def gate(self, fetch="real", **gh):
+        g = GateGH(others={7: merged_pr(self.merge, OTHER, "2026-12-18T00:00:00Z")}, **gh)
+        r = rg.gate(URL, gh=g, now="2026-12-20T00:00:00Z", **({} if fetch == "real" else {"fetch": fetch}))
+        self.assertEqual(g.writes(), [])
+        return r
+
+    def revert_on_origin(self):
+        self.git(self.seed, "revert", "--no-edit", self.merge, t=self.T0 + 3600)
+        self.git(self.seed, "push", "-q", "origin", "main")
+
+    def test_clean_history_passes_and_records_the_merge(self):
+        r = self.gate()
+        self.assertTrue(r["allowed"], r["reasons"])
+        d = json.loads(review.store_file("o/r", 7).read_text())
+        self.assertTrue(d["merge"]["by_agent"])
+        self.assertTrue(d["escape_scan"]["tracked"])
+
+    def test_a_revert_only_on_the_origin_is_fetched_and_blocks_the_next_agent_merge(self):
+        self.revert_on_origin()  # the clone's own refs are behind
+        self.assertNotIn("Revert", self.git(self.clone, "log", "--format=%s", "main"))
+        r = self.gate()
+        self.assertFalse(r["allowed"], "a revert of an agent merge must stop the next one")
+        self.assertTrue(any("tripwire" in x and "o/r#7" in x and "was reverted" in x for x in r["reasons"]),
+                        r["reasons"])
+        self.assertFalse(rg.ticket_file("o/r", 12).exists())
+        d = json.loads(review.store_file("o/r", 7).read_text())
+        self.assertEqual([e["type"] for e in d["escapes"]], ["revert"])
+
+    def test_a_revert_already_in_the_clone_blocks_with_an_injected_fetch(self):
+        self.revert_on_origin()
+        self.git(self.clone, "pull", "-q", "origin", "main")
+        r = self.gate(fetch=lambda root: None)
+        self.assertTrue(any("tripwire" in x and "o/r#7" in x for x in r["reasons"]), r["reasons"])
+
 
 
 class TicketTest(GateCase):
