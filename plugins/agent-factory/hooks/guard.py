@@ -21,6 +21,12 @@ Every factory role:
   a policy file is itself in the high-floor review-policy category,
 - must end any GitHub comment, review or reply it posts with the marker line.
 Only lead-eng may git push or open a pull request.
+
+Merging (phase 4 of risk review, docs/risk-review.md): lead-eng alone may merge, and only with one plain
+`gh pr merge <full PR URL> --match-head-commit <sha> [--merge|--squash|--rebase] [--delete-branch]`
+backed by a fresh merge ticket from `agent-factory review gate` for that PR and head. This check fails
+closed: anything it can't parse or read blocks the merge. No role may write the merge-ticket folder or
+set a project's auto_merge.
 """
 import sys
 
@@ -98,6 +104,23 @@ class Lessons:
         except Exception:
             pass
         return any(c == r or c.startswith(r + os.sep) for c in cands for r in self.roots)
+
+    def tickets(self, path, cwd):
+        """True for the merge-ticket folder, a path in it, or a folder above it inside the data folder."""
+        if not path:
+            return False
+        full = self.expand(path, cwd)
+        cands = {full}
+        try:
+            cands.add(os.path.realpath(full))
+        except Exception:
+            pass
+        for cand in cands:
+            for root in self.roots:
+                t = os.path.join(root, "state", "merge-tickets")
+                if cand == t or cand.startswith(t + os.sep) or cand in (root, os.path.join(root, "state")):
+                    return True
+        return False
 
     def protected(self, path, cwd):
         """True for a path inside a lessons dir, or D, D/user, D/projects, D/projects/<k> (removing those removes lessons)."""
@@ -427,6 +450,51 @@ def posts_without_marker(command, cwd):
     return True
 
 
+LEAD_MERGE_FLAGS = {"--merge", "--squash", "--rebase", "--delete-branch", "-m", "-s", "-r", "-d"}
+MERGE_URL = re.compile(r"^https://github\.com/([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+)/pull/(\d+)$")
+SHA40 = re.compile(r"^[0-9a-fA-F]{40}$")
+
+
+def lead_merge_problem(command):
+    """None when command is one plain, ticketed `gh pr merge`; else why it is blocked. Fails closed."""
+    try:
+        text = command.strip()
+        if re.search(r"[;&|<>()`$\\'\"\n]", text):
+            return ("merge with one plain command and nothing else on the line: gh pr merge <PR URL> "
+                    "--match-head-commit <sha> (no quotes, variables, pipes or other commands)")
+        words = text.split()
+        if words[:3] != ["gh", "pr", "merge"]:
+            return "merge only with gh pr merge <PR URL> --match-head-commit <sha>"
+        url, sha, rest = None, None, words[3:]
+        i = 0
+        while i < len(rest):
+            w = rest[i]
+            if w == "--match-head-commit" and i + 1 < len(rest):
+                sha, i = rest[i + 1], i + 2
+                continue
+            if w.startswith("--match-head-commit="):
+                sha, i = w.split("=", 1)[1], i + 1
+                continue
+            if w in LEAD_MERGE_FLAGS:
+                i += 1
+                continue
+            if w.startswith("-"):
+                return f"{w} is not allowed in an agent merge (no --admin, --auto, --repo or other flags)"
+            if url is not None:
+                return "name exactly one pull request"
+            url, i = w, i + 1
+        m = MERGE_URL.match(url or "")
+        if not m:
+            return "name the pull request by its full URL: https://github.com/<owner>/<repo>/pull/<number>"
+        if not sha or not SHA40.match(sha):
+            return "add --match-head-commit <the 40-character head sha the gate printed>"
+        from agent_factory import review_gate
+        problem = review_gate.check_ticket(f"{m.group(1)}/{m.group(2)}", int(m.group(3)), sha.lower())
+        return None if problem is None else problem
+    except Exception as exc:  # fail closed
+        return "could not check the merge ticket (%s); the user merges this one" % (str(exc)[:120],)
+
+
 # ---------- checks ----------
 
 def check_bash(role, command, cwd, lessons):
@@ -445,13 +513,21 @@ def check_bash(role, command, cwd, lessons):
         bare = re.sub(r"[\"'\\]", "", command)
         if re.search(r"\bproject\s+(set\s+(vcs\.|level\s*=|third_party\s*=)|init\b.*--vcs-)", bare):
             block("turning version control learning on or off is the user's decision; ask the main session.")
+        if re.search(r"\bproject\s+set\s+auto_merge\b", bare):
+            block("which risk tiers agents may merge is the user's decision; ask the main session.")
     if bash_touches_lessons(command, cwd, lessons):
         block(lesson_reason(role))
+    if bash_writes(command, cwd, lessons.tickets, lessons.expand):
+        block(TICKET_REASON)
     # Merge, push and PR checks skip quoted text that only gets printed, searched or recorded.
     # The lesson, CLI and marker checks above and below need the quoted paths and bodies.
     runnable = mask_quoted_text(command)
     if is_merge(runnable):
-        block("factory roles never merge pull requests; the user merges.")
+        if role != "lead-eng":
+            block("only lead-eng merges, and only through the review gate; report back instead.")
+        problem = lead_merge_problem(command)
+        if problem:
+            block(problem)
     pushes = git_push_segments(runnable)
     if any(is_force_push(rest) for rest in pushes):
         block("force-pushing and deleting remote branches are not allowed for factory roles.")
@@ -470,6 +546,7 @@ def check_bash(role, command, cwd, lessons):
         block(POLICY_REASON)
 
 
+TICKET_REASON = ("merge tickets are written only by `agent-factory review gate`; run the gate instead.")
 POLICY_REASON = "review policy files are the user's to change; describe the change you want and ask the main session."
 
 
@@ -491,11 +568,15 @@ def main():
     if tool in ("Bash", "Monitor"):
         command = tool_input.get("command")
         if isinstance(command, str) and command.strip():
+            if tool == "Monitor" and is_merge(mask_quoted_text(command)):
+                block("merge with a Bash call, after the review gate; never from Monitor.")
             check_bash(role, command, cwd, lessons)
     elif tool in ("Edit", "Write", "NotebookEdit", "MultiEdit"):
         path = tool_input.get("file_path") or tool_input.get("notebook_path")
         if isinstance(path, str) and lessons.protected(path, cwd):
             block(lesson_reason(role))
+        if isinstance(path, str) and lessons.tickets(path, cwd):
+            block(TICKET_REASON)
         if isinstance(path, str) and policy_protected(path, cwd):
             block(POLICY_REASON)
         if isinstance(path, str) and os.path.basename(path) == "project.json" and lessons.is_data_path(path, cwd):

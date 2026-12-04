@@ -538,6 +538,14 @@ def cmd_review(a):
             for w in r["warnings"]:
                 _out("warning: " + w)
         return 0
+    if a.rcmd == "gate":
+        from . import review_gate
+        r = review_gate.gate(a.pr)
+        if a.json:
+            _json(r)
+        else:
+            _out(review_gate.format_gate(r))
+        return 0 if r["allowed"] else 1
     if a.rcmd == "relax":
         r = rc.relax(a.scope, a.rule, why=a.why)
         if a.json:
@@ -798,7 +806,7 @@ def build_parser():
     x.add_argument("--project", help="only this project's pull requests")
 
     rv = sub.add_parser("review", help="risk-adaptive review (docs/risk-review.md)")
-    rvs = rv.add_subparsers(dest="rcmd", metavar="<floor|record|queue|backtest|sync|calibrate|audit|relax>")
+    rvs = rv.add_subparsers(dest="rcmd", metavar="<floor|record|queue|backtest|sync|calibrate|audit|gate|relax>")
     rvs.required = True
     x = rvs.add_parser("floor", help="the lowest risk tier a change can get under the global and repo policy")
     x.add_argument("--diff", help="a unified diff file, or - for stdin")
@@ -847,6 +855,11 @@ def build_parser():
     x.add_argument("--by", choices=("worker-risk", "worker-reviewer", "user"), help="who audited (default: "
                                                                                     "worker-risk with --packet, else user)")
     x.add_argument("--note", help="one line about the result")
+    x.add_argument("--json", action="store_true")
+    x = rvs.add_parser("gate", help="whether lead-eng may merge its own pull request without asking (read-only "
+                                    "GitHub); when it may, writes a 15-minute merge ticket the guard checks and "
+                                    "prints the merge command. Exit 1 when the user merges")
+    x.add_argument("pr", help="the pull request URL")
     x.add_argument("--json", action="store_true")
     x = rvs.add_parser("relax", help="file a policy relaxation as a proposed lesson that loosens skip-review; refused "
                                      "without the evidence docs/risk-review.md section 8 asks for")
