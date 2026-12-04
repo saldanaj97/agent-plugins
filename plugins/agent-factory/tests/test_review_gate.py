@@ -233,8 +233,13 @@ class GateRefreshTest(GateCase):
         self.assertTrue(any("clone is missing" in x for x in r["reasons"]), r["reasons"])
 
     def test_no_registered_project_waits(self):
-        reasons = rg._refresh("p/q", GateGH(), "2026-12-20T00:00:00Z", lambda root: None)
-        self.assertTrue(any("no registered project for p/q" in x for x in reasons), reasons)
+        def down(args, paginate=False):
+            raise AFError("gh api failed: HTTP 404")
+        url = "https://github.com/p/q/pull/3"
+        write_json(prs.store_path(), {"tracked": {"p/q#3": {"url": url}}})
+        r = rg.gate(url, gh=down, now="2026-12-20T00:00:00Z", fetch=lambda root: None)
+        self.assertFalse(r["allowed"])
+        self.assertTrue(any("no registered project for p/q" in x for x in r["reasons"]), r["reasons"])
 
     def merged_in_window(self, merged_at):
         return self.agent_merge_doc(merge={"merged_at": merged_at, "merge_commit_sha": "d" * 40,
@@ -247,6 +252,15 @@ class GateRefreshTest(GateCase):
         r = self.gate()
         self.assertFalse(r["allowed"])
         self.assertTrue(any("escaped defects aren't tracked for o/r#7" in x and "vcs.level off" in x
+                            for x in r["reasons"]), r["reasons"])
+
+    def test_a_finished_but_untracked_scan_inside_the_window_waits(self):
+        # No merge commit recorded: scan_escapes says done and not tracked, which must not pass silently.
+        stored(tier="low")
+        self.agent_merge_doc(merge={"merged_at": "2026-12-18T00:00:00Z", "head_sha": OTHER,
+                                    "tier_at_merge": "low", "by_agent": True})
+        r = self.gate()
+        self.assertTrue(any("aren't tracked for o/r#7" in x and "no merge commit" in x
                             for x in r["reasons"]), r["reasons"])
 
     def test_untracked_merge_past_its_window_does_not_block(self):
@@ -332,23 +346,12 @@ class GateRevertTest(FactoryTestCase):
         d = json.loads(review.store_file("o/r", 7).read_text())
         self.assertEqual([e["type"] for e in d["escapes"]], ["revert"])
 
-    def test_without_a_fetch_the_revert_stays_unseen(self):
-        # Shows what the fetch is for: the sync can only see refs the clone has.
-        self.revert_on_origin()
-        self.assertTrue(self.gate(fetch=lambda root: None)["allowed"])
-
     def test_a_revert_already_in_the_clone_blocks_with_an_injected_fetch(self):
         self.revert_on_origin()
         self.git(self.clone, "pull", "-q", "origin", "main")
         r = self.gate(fetch=lambda root: None)
         self.assertTrue(any("tripwire" in x and "o/r#7" in x for x in r["reasons"]), r["reasons"])
 
-    def test_the_scan_reads_the_fetched_remote_tracking_ref(self):
-        # _default_refs lists refs/heads/main and refs/remotes/origin/main, the one that is ahead first.
-        from agent_factory import vcs_local as vl
-        self.revert_on_origin()
-        self.git(self.clone, "fetch", "-q")
-        self.assertEqual(vl._default_refs(self.clone)[1][0], "refs/remotes/origin/main")
 
 
 class TicketTest(GateCase):

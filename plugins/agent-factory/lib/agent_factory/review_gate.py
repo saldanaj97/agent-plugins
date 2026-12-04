@@ -183,7 +183,7 @@ def _refresh(repo, gh, now_stamp, fetch):
     for d in rc.load_docs(repo):
         m = d.get("merge") or {}
         sc = d.get("escape_scan") or {}
-        if not (m.get("tier_at_merge") == "low" or m.get("by_agent")) or sc.get("done") or sc.get("tracked"):
+        if not (m.get("tier_at_merge") == "low" or m.get("by_agent")) or sc.get("tracked"):
             continue
         t0 = parse_iso(m.get("merged_at"))
         if t0 is None or at > t0 + datetime.timedelta(days=rc.FIX_WINDOW_DAYS):
