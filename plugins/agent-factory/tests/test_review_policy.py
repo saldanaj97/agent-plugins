@@ -285,3 +285,130 @@ class ReviewFloorCliTest(FactoryTestCase):
         r = review.format_floor(review.floor_report(diff_for("src/auth/a.ts", ["x"])))
         self.assertIn("floor: high", r)
         self.assertIn("auth", r)
+
+
+class PreliminaryFloorTest(FactoryTestCase):
+    """Phase 2: the floor of planned paths, before a diff exists, and the size it forces."""
+
+    def git(self, root, *args):
+        subprocess.run(["git", "-C", str(root), "-c", "user.name=t", "-c", "user.email=t@t", *args],
+                       check=True, capture_output=True)
+
+    def test_planned_protected_path_floors_high_and_forces_standard(self):
+        r = review.floor_report(None, planned=["src/auth/session_store.ts", "docs/notes.md"])
+        self.assertEqual(r["floor"], "high")
+        self.assertTrue(r["preliminary"])
+        self.assertEqual(r["min_size"], "standard")
+        self.assertFalse(r["design_approval"])
+        self.assertEqual(r["files"], 2)
+
+    def test_planned_docs_floor_low_but_never_low_prior(self):
+        r = review.floor_report(None, planned=["docs/guide.md"])
+        self.assertEqual((r["floor"], r["prior"], r["min_size"]), ("low", "medium", "small"))
+        self.assertFalse(r["low_eligible"])
+
+    def test_paths_are_normalized_and_comments_skipped(self):
+        files = rp.planned_files(["# planned", "", "./src/a.py", "/src/a.py", "src/b.py "])
+        self.assertEqual([f["path"] for f in files], ["src/a.py", "src/b.py"])
+
+    def test_planned_folders_match_folder_globs(self):
+        for entry in ("src/auth/", "src/auth", ".github/workflows/"):
+            self.assertEqual(review.floor_report(None, planned=[entry])["floor"], "high", entry)
+        r = review.floor_report(None, planned=["src/auth/"])
+        self.assertEqual((r["files"], r["paths"]), (0, []))
+        r = review.floor_report(None, planned=["src/auth", "docs/a.md"])
+        self.assertEqual((r["files"], r["paths"]), (2, ["src/auth", "docs/a.md"]))
+
+    def test_planned_dot_folder_without_a_slash_is_probed(self):
+        # `.claude` has a dot but no extension: treat it as a possible folder, so `**/.claude/**` still matches.
+        self.assertEqual(review.floor_report(None, planned=[".claude"])["floor"], "high")
+        self.assertEqual(review.floor_report(None, planned=["tools/.claude"])["floor"], "high")
+
+    def test_unknown_policy_ref_fails_closed(self):
+        root = self.make_repo()
+        (root / "README.md").write_text("x\n")
+        self.git(root, "add", "-A")
+        self.git(root, "commit", "-qm", "base")
+        with self.assertRaises(AFError):
+            review.local_policy("no-such-branch", cwd=root)
+        # A ref that resolves but has no policy file is simply "no repo policy".
+        self.assertEqual(review.local_policy("HEAD", cwd=root), (None, None))
+
+    def test_planned_globs_are_refused(self):
+        for entry in ("src/**", "src/*.ts", "src/file?.py"):
+            with self.assertRaises(AFError, msg=entry):
+                rp.planned_files([entry])
+
+    def test_no_planned_paths_fails_closed(self):
+        with self.assertRaises(AFError):
+            rp.planned_files(["", "# nothing"])
+
+    def test_diff_floor_reports_min_size_and_design_approval(self):
+        r = review.floor_report(diff_for("db/cleanup.sql", ["DROP TABLE accounts;"]))
+        self.assertEqual(r["floor"], "critical")
+        self.assertFalse(r["preliminary"])
+        self.assertEqual(r["min_size"], "standard")
+        self.assertTrue(r["design_approval"])
+        self.assertIn("design approval required", review.format_floor(r))
+
+    def test_cli_paths_reads_repo_policy_and_can_reach_critical(self):
+        root = self.make_repo()
+        (root / ".agents").mkdir()
+        (root / ".agents" / "review-policy.json").write_text(json.dumps(
+            {"categories": {"ledger": {"floor": "critical", "paths": ["**/ledger/**"]}}}))
+        self.git(root, "add", "-A")
+        self.git(root, "commit", "-qm", "base")
+        (root / "plan.txt").write_text("services/ledger/rebuild.py\n")
+        out = json.loads(self.cli("review", "floor", "--paths", "plan.txt", "--json", cwd=root).stdout)
+        self.assertEqual(out["floor"], "critical")
+        self.assertTrue(out["design_approval"])
+        self.assertEqual(out["policy"]["repo_policy"], "HEAD:.agents/review-policy.json")
+        text = self.cli("review", "floor", "--paths", "plan.txt", cwd=root).stdout
+        self.assertIn("preliminary floor", text)
+
+    def test_cli_paths_with_another_source_is_refused(self):
+        root = self.make_repo()
+        (root / "plan.txt").write_text("a.py\n")
+        r = self.cli("review", "floor", "--paths", "plan.txt", "--diff", "plan.txt", cwd=root, check=False)
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("exactly one", r.stderr)
+
+
+class SizeExemptTest(FactoryTestCase):
+    """2026-12-04 (user): Markdown and .claude/ files never force a checker; CI workflows do."""
+
+    def test_agent_instructions_stay_high_but_force_no_size(self):
+        r = review.floor_report(diff_for("AGENTS.md", ["- New rule."]))
+        self.assertEqual((r["floor"], r["min_size"]), ("high", "small"))
+        self.assertIn("don't count", review.format_floor(r))
+
+    def test_claude_folder_forces_no_size(self):
+        for path in (".claude/settings.json", "apps/web/.claude/hooks/check.sh"):
+            r = review.floor_report(diff_for(path, ["x"]))
+            self.assertEqual((r["floor"], r["min_size"]), ("high", "small"), path)
+
+    def test_ci_workflow_forces_standard(self):
+        r = review.floor_report(diff_for(".github/workflows/ci.yml", ["on: push"]))
+        self.assertEqual((r["floor"], r["min_size"]), ("high", "standard"))
+
+    def test_mixed_change_sizes_on_the_other_files(self):
+        low = diff_for("AGENTS.md", ["x"]) + diff_for("docs/guide.txt", ["x"])
+        self.assertEqual(review.floor_report(low)["min_size"], "small")
+        high = diff_for("AGENTS.md", ["x"]) + diff_for("src/auth/login.ts", ["x"])
+        self.assertEqual(review.floor_report(high)["min_size"], "standard")
+
+    def test_rename_out_of_code_still_counts(self):
+        d = ("diff --git a/src/auth/token.ts b/docs/token.md\nsimilarity index 90%\n"
+             "rename from src/auth/token.ts\nrename to docs/token.md\n")
+        self.assertEqual(review.floor_report(d)["min_size"], "standard")
+
+    def test_planned_markdown_and_claude_paths_force_no_size(self):
+        r = review.floor_report(None, planned=["AGENTS.md", ".claude/"])
+        self.assertEqual((r["floor"], r["min_size"]), ("high", "small"))
+        r = review.floor_report(None, planned=["AGENTS.md", ".github/workflows/"])
+        self.assertEqual(r["min_size"], "standard")
+
+    def test_critical_markdown_still_needs_design_approval(self):
+        r = review.floor_report(diff_for("docs/runbook.md", ["DROP TABLE accounts;"]))
+        self.assertTrue(r["design_approval"])
+        self.assertEqual(r["min_size"], "small")

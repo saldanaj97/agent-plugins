@@ -280,6 +280,50 @@ def floor(diff_text, policy, max_evidence=MAX_EVIDENCE):
         # Fail closed: text that isn't a git diff (plain diff -u, an error page) must not read as "no change".
         raise AFError("the diff has content but no git file headers (diff --git); use git diff or the --base/--pr "
                       "options")
+    return floor_files(files, policy, max_evidence)
+
+
+PLANNED_PROBE = "_planned_"
+
+
+def planned_files(paths):
+    """Files in parse_diff's shape for paths planned before any diff exists: path globs can match,
+    content patterns can't (no added lines). Phase 2's preliminary floor uses it.
+
+    A folder (`src/auth/`), or an entry whose last part has no extension (`src/auth`, which may be a
+    folder; a leading dot doesn't count, so `.claude` does too), also gets a probe file inside it, so folder globs such as `**/auth/**` match: a wrong
+    guess can only raise the floor. Glob entries are refused, since a glob can't be matched against
+    the policy's globs; list the files or folders instead."""
+    out, seen = [], set()
+    def add(path, probe=False):
+        if path not in seen:
+            seen.add(path)
+            out.append({"path": path, "old_path": None, "added": [], "removed": 0, "binary": False,
+                        "planned_probe": probe})
+    for p in paths:
+        p = (p or "").strip()
+        while p.startswith("./"):
+            p = p[2:]
+        p = p.lstrip("/")
+        if not p or p.startswith("#"):
+            continue
+        if any(ch in p for ch in "*?["):
+            raise AFError(f"planned path {p!r} is a glob: list the files or folders it means instead")
+        folder = p.endswith("/")
+        p = p.rstrip("/")
+        if not p:
+            continue
+        if not folder:
+            add(p)
+        if folder or "." not in p.rsplit("/", 1)[-1].lstrip("."):
+            add(f"{p}/{PLANNED_PROBE}", probe=True)
+    if not out:
+        raise AFError("no planned paths given: list one repository-relative path per line")
+    return out
+
+
+def floor_files(files, policy, max_evidence=MAX_EVIDENCE):
+    """The floor for files already parsed (parse_diff or planned_files)."""
     cats_out = []
     result = "low"
     test_globs = policy.get("test_paths", [])

@@ -445,11 +445,14 @@ def cmd_prs(a):
 def cmd_review(a):
     from . import review
     if a.rcmd == "floor":
-        sources = [bool(a.diff), bool(a.base), bool(a.pr)]
+        sources = [bool(a.diff), bool(a.base), bool(a.pr), bool(a.paths)]
         if sum(sources) != 1:
-            raise AFError("give exactly one of --diff, --base or --pr")
-        info = None
-        if a.diff:
+            raise AFError("give exactly one of --diff, --base, --pr or --paths")
+        info, planned, text = None, None, None
+        if a.paths:
+            planned = review.read_planned(a.paths)
+            pol_text, where = review.local_policy(a.policy_ref)
+        elif a.diff:
             text = sys.stdin.read() if a.diff == "-" else Path(a.diff).read_text(encoding="utf-8")
             pol_text, where = None, None
         elif a.base:
@@ -460,7 +463,7 @@ def cmd_review(a):
             pol_text, where = None, None
         elif a.repo_policy:
             pol_text, where = Path(a.repo_policy).read_text(encoding="utf-8"), a.repo_policy
-        r = review.floor_report(text, pol_text, where)
+        r = review.floor_report(text, pol_text, where, planned=planned)
         if info:
             r["pr"] = info
         if a.json:
@@ -736,7 +739,8 @@ def build_parser():
     prs_.add_parser("list")
     x = prs_.add_parser("sync", help="record merges, closes and the user's new comments as pr_outcome events "
                                     "(below vcs.level factory-prs only the merge or close), and mark the "
-                                    "queue items a merged PR resolves as done")
+                                    "queue items a merged PR resolves as done; mark an open PR's review packet stale "
+                                    "when its head moved")
     x.add_argument("--project", help="only this project's pull requests")
 
     rv = sub.add_parser("review", help="risk-adaptive review (docs/risk-review.md)")
@@ -747,6 +751,10 @@ def build_parser():
     x.add_argument("--base", help="diff base...head in this repository; the repo policy is read from base")
     x.add_argument("--head", default="HEAD")
     x.add_argument("--pr", help="a GitHub pull request URL; the repo policy is read from its base branch")
+    x.add_argument("--paths", help="planned paths, one per line (a file, or - for stdin): the preliminary floor "
+                                   "before a diff exists, from path globs only")
+    x.add_argument("--policy-ref", default="HEAD",
+                   help="with --paths, read the repo policy at this ref of the current repository (default HEAD)")
     x.add_argument("--repo-policy", help="use this repo policy file instead of the repository's")
     x.add_argument("--no-repo-policy", action="store_true", help="apply the global policy only")
     x.add_argument("--json", action="store_true")

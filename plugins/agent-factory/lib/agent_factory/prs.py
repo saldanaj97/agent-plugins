@@ -12,6 +12,8 @@ alone. What sync records, as signals for the brain (all text from GitHub is untr
 - check_failure: failed CI checks on a handback sha (trust "ci");
 - third_party_comment: other people's or bots' comments, only with vcs.third_party on.
 `track` also records the PR's head as a handback; run it again after a later factory push.
+At every level, an open tracked PR whose head moved past its stored review packet gets the packet
+marked stale (review.mark_stale), from the PR already read.
 At every level, when a tracked PR is merged, the queue items its body lists as `Resolves-Queue: q-...`
 are marked done: the body is the factory's own."""
 from __future__ import annotations
@@ -273,6 +275,27 @@ def _resolve_queue(proj, body, number, owner_repo, lines):
                      f"{', '.join(unknown)}")
 
 
+def _review_stale(owner_repo, number, pr, lines):
+    """Marks the PR's stored review packet stale when its head moved (docs/risk-review.md, phase 2).
+    Uses the PR already read; never fails the sync."""
+    from . import review
+    head = (pr.get("head") or {}).get("sha")
+    try:
+        r = review.mark_stale(owner_repo, number, head)
+    except (AFError, OSError, ValueError) as e:
+        lines.append(f"PR {number} {owner_repo}: could not check its review packet: {str(e)[:150]}")
+        return
+    if not r:
+        return
+    if r["action"] == "marked":
+        was = f" (was {r['tier']})" if r.get("tier") else ""
+        lines.append(f"PR {number} {owner_repo}: new head {r['head_sha'][:9]} since its risk classification at "
+                     f"{r['classified'][:9]}{was}; review packet marked stale, reclassify with worker-risk")
+    else:
+        lines.append(f"PR {number} {owner_repo}: head is back at its classified commit {r['classified'][:9]}; "
+                     f"stale mark cleared")
+
+
 def _minimal_outcome(entry, tkey, pr, lines):
     """Below factory-prs: record only the decision on a merged or closed PR."""
     owner_repo, _, number = tkey.partition("#")
@@ -321,6 +344,7 @@ def sync(project=None):
             continue
         if not pr.get("merged") and pr.get("state") != "closed":
             still_open += 1
+            _review_stale(owner_repo, number, pr, lines)
             continue
         try:
             _minimal_outcome(entry, tkey, pr, lines)
@@ -363,6 +387,8 @@ def sync(project=None):
         merged = bool(pr.get("merged"))
         closed = pr.get("state") == "closed"
         upd, step_failed = {}, False
+        if not merged and not closed:
+            _review_stale(owner_repo, number, pr, lines)
 
         mine = sorted(
             (c for c in allc

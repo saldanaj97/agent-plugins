@@ -77,21 +77,82 @@ def pr_source(url, gh=None):
     return diff, text, where, info
 
 
-def floor_report(diff_text, repo_policy_text=None, repo_policy_where=None, global_path=None):
+# Files whose risk never forces a checking worker (the user's decision, 2026-12-04): Markdown anywhere,
+# agent instructions included, and anything under .claude/. Their risk tier is unchanged; only size.
+SIZE_EXEMPT = ("*.md", "**/.claude/**")
+
+
+def min_size(tier):
+    """The smallest lead-eng size a tier allows: risk high or above forces at least standard (section 3)."""
+    return "standard" if rp.rank(tier) >= rp.rank("high") else "small"
+
+
+def size_exempt(path) -> bool:
+    return any(rp.path_matches(path, g) for g in SIZE_EXEMPT)
+
+
+def _size_floor(files, policy):
+    """The floor of the files that can force a size: every file but the size-exempt ones."""
+    # A rename counts as exempt only when both its old and new paths are.
+    rest = [f for f in files
+            if not all(size_exempt(p) for p in (f["path"], f.get("old_path")) if p)]
+    return rp.floor_files(rest, policy)["floor"] if rest else "low"
+
+
+def floor_report(diff_text, repo_policy_text=None, repo_policy_where=None, global_path=None, planned=None):
+    """The floor of a diff, or with planned (a list of paths) the preliminary floor of planned paths:
+    path globs only, since no added lines exist yet, so it never reaches critical by itself."""
     g = rp.load_global(global_path)
     repo_doc = rp.parse_policy(repo_policy_text, repo_policy_where or "repo policy") if repo_policy_text else None
     policy, warnings = rp.merge(g, repo_doc)
-    out = rp.floor(diff_text, policy)
+    if planned is not None:
+        files = rp.planned_files(planned)
+        out = rp.floor_files(files, policy)
+        sized = _size_floor(files, policy)
+        out["files"] = sum(1 for f in files if not f["planned_probe"])
+        out["paths"] = [f["path"] for f in files if not f["planned_probe"]]
+        out["prior"] = rp.higher(out["prior"], "medium")  # nothing is validated or low-eligible before a diff
+        out["low_eligible"] = False
+    else:
+        out = rp.floor(diff_text, policy)
+        sized = _size_floor(rp.parse_diff(diff_text), policy)
+    out["preliminary"] = planned is not None
+    out["min_size"] = min_size(sized)
+    out["design_approval"] = out["floor"] == "critical"
     out["policy"] = {"global_version": policy["version"], "repo_policy": repo_policy_where}
     out["warnings"] = warnings
     return out
 
 
+def read_planned(source):
+    """Planned paths from a file, or - for stdin: one per line, blank lines and # comments skipped."""
+    import sys
+    text = sys.stdin.read() if source == "-" else Path(source).read_text(encoding="utf-8")
+    return text.splitlines()
+
+
+def local_policy(ref, cwd=None):
+    """(repo policy text or None, where) at ref in the cwd's repository, or (None, None) outside git or
+    when ref has no policy file. A ref that doesn't resolve fails closed: it would look like no policy."""
+    try:
+        root = git_root(cwd)
+    except AFError:
+        return None, None
+    if _git(root, "rev-parse", "--verify", "--quiet", f"{ref}^{{commit}}", check=False).returncode != 0:
+        raise AFError(f"--policy-ref {ref!r} is not a commit in this repository; fetch it or name the base branch")
+    pol = _git(root, "show", f"{ref}:{rp.REPO_POLICY_PATH}", check=False)
+    return (pol.stdout, f"{ref}:{rp.REPO_POLICY_PATH}") if pol.returncode == 0 else (None, None)
+
+
 def format_floor(r) -> str:
     cats = ", ".join(c["id"] for c in r["categories"]) or "none"
-    lines = [f"floor: {r['floor']}  prior: {r['prior']}  categories: {cats}",
+    head = "preliminary floor (planned paths only; content patterns not checked)" if r.get("preliminary") else "floor"
+    lines = [f"{head}: {r['floor']}  prior: {r['prior']}  categories: {cats}",
              f"{r['files']} files  +{r['additions']} -{r['deletions']}"
-             + ("  (large)" if r["large"] else "") + ("  (all files low-eligible)" if r["low_eligible"] else "")]
+             + ("  (large)" if r["large"] else "") + ("  (all files low-eligible)" if r["low_eligible"] else ""),
+             f"min size: {r['min_size']}" + ("  (Markdown and .claude/ files don't count)"
+                                               if r["min_size"] != min_size(r["floor"]) else "")
+             + ("  design approval required before implementation" if r["design_approval"] else "")]
     for c in r["categories"]:
         ev = "; ".join(
             f"{e['file']}" + (f":{e['line']}" if e.get("line") else "")
@@ -230,11 +291,44 @@ def store(recorded) -> Path:
         if not isinstance(doc.get("history"), list):
             doc["history"] = []
         doc.update({"repo": pr["repo"], "number": pr["number"], "url": pr.get("url"), "latest": pr["head_sha"]})
+        doc.pop("stale", None)  # record classifies the PR's current head, so no stale mark survives it
         doc["heads"][pr["head_sha"]] = recorded
         doc["history"].append({"head_sha": pr["head_sha"], "tier": recorded["risk"]["tier"],
                                "recorded_at": recorded["recorded_at"]})
         write_json(f, doc)
     return f
+
+
+def mark_stale(repo, number, head_sha, now=None):
+    """Phase 2, for `prs sync`: mark a stored packet stale when the PR's head moved past it.
+
+    Writes a top-level `stale: {head_sha, classified, tier, detected_at}` and leaves `latest`, `heads`
+    and `history` alone; `record` removes it. Returns what changed, or None when nothing did:
+    {"action": "marked", ...} for a new head (again for each later head), {"action": "cleared"} when the
+    head is back at the classified sha. No packet, or the same head already marked, returns None."""
+    head = (head_sha or "").lower()
+    f = store_file(repo, number)
+    if not head or not f.exists():
+        return None
+    with locked(paths.lock_file()):
+        # The same state the queue shows: an unclassified record (no valid tier) is never marked.
+        state, tier, latest = stored_state(repo, number, head)
+        if state == "unclassified":
+            return None
+        doc = read_json(f, None)
+        mark = doc.get("stale") if isinstance(doc.get("stale"), dict) else None
+        if state == "classified":
+            if mark is None:
+                return None
+            doc.pop("stale", None)
+            write_json(f, doc)
+            return {"action": "cleared", "classified": latest.lower()}
+        if mark and str(mark.get("head_sha") or "").lower() == head:
+            return None
+        doc["stale"] = {"head_sha": head, "classified": latest.lower(), "tier": tier,
+                        "detected_at": now or now_iso()}
+        write_json(f, doc)
+        return {"action": "marked", **doc["stale"]}
 
 
 def _vcs_level(owner, name):
