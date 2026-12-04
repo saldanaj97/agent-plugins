@@ -291,7 +291,7 @@ def planned_files(paths):
     content patterns can't (no added lines). Phase 2's preliminary floor uses it.
 
     A folder (`src/auth/`), or an entry whose last part has no extension (`src/auth`, which may be a
-    folder), also gets a probe file inside it, so folder globs such as `**/auth/**` match: a wrong
+    folder; a leading dot doesn't count, so `.claude` does too), also gets a probe file inside it, so folder globs such as `**/auth/**` match: a wrong
     guess can only raise the floor. Glob entries are refused, since a glob can't be matched against
     the policy's globs; list the files or folders instead."""
     out, seen = [], set()
@@ -315,7 +315,7 @@ def planned_files(paths):
             continue
         if not folder:
             add(p)
-        if folder or "." not in p.rsplit("/", 1)[-1]:
+        if folder or "." not in p.rsplit("/", 1)[-1].lstrip("."):
             add(f"{p}/{PLANNED_PROBE}", probe=True)
     if not out:
         raise AFError("no planned paths given: list one repository-relative path per line")

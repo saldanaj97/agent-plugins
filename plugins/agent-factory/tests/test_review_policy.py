@@ -319,6 +319,21 @@ class PreliminaryFloorTest(FactoryTestCase):
         r = review.floor_report(None, planned=["src/auth", "docs/a.md"])
         self.assertEqual((r["files"], r["paths"]), (2, ["src/auth", "docs/a.md"]))
 
+    def test_planned_dot_folder_without_a_slash_is_probed(self):
+        # `.claude` has a dot but no extension: treat it as a possible folder, so `**/.claude/**` still matches.
+        self.assertEqual(review.floor_report(None, planned=[".claude"])["floor"], "high")
+        self.assertEqual(review.floor_report(None, planned=["tools/.claude"])["floor"], "high")
+
+    def test_unknown_policy_ref_fails_closed(self):
+        root = self.make_repo()
+        (root / "README.md").write_text("x\n")
+        self.git(root, "add", "-A")
+        self.git(root, "commit", "-qm", "base")
+        with self.assertRaises(AFError):
+            review.local_policy("no-such-branch", cwd=root)
+        # A ref that resolves but has no policy file is simply "no repo policy".
+        self.assertEqual(review.local_policy("HEAD", cwd=root), (None, None))
+
     def test_planned_globs_are_refused(self):
         for entry in ("src/**", "src/*.ts", "src/file?.py"):
             with self.assertRaises(AFError, msg=entry):

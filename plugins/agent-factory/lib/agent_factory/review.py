@@ -132,11 +132,14 @@ def read_planned(source):
 
 
 def local_policy(ref, cwd=None):
-    """(repo policy text or None, where) at ref in the cwd's repository, or (None, None) outside git."""
+    """(repo policy text or None, where) at ref in the cwd's repository, or (None, None) outside git or
+    when ref has no policy file. A ref that doesn't resolve fails closed: it would look like no policy."""
     try:
         root = git_root(cwd)
     except AFError:
         return None, None
+    if _git(root, "rev-parse", "--verify", "--quiet", f"{ref}^{{commit}}", check=False).returncode != 0:
+        raise AFError(f"--policy-ref {ref!r} is not a commit in this repository; fetch it or name the base branch")
     pol = _git(root, "show", f"{ref}:{rp.REPO_POLICY_PATH}", check=False)
     return (pol.stdout, f"{ref}:{rp.REPO_POLICY_PATH}") if pol.returncode == 0 else (None, None)
 
