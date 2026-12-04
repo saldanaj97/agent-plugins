@@ -32,7 +32,9 @@ from __future__ import annotations
 
 import datetime
 import json
+import os
 import re
+import subprocess
 
 from . import paths
 from .util import AFError, locked, now_iso, parse_iso, read_json, write_json
@@ -147,10 +149,28 @@ def _fetch_clone(root):
     try:
         if not vl._ok(root, "remote", "get-url", "origin"):
             return "no origin remote to fetch"
-        vl._run(root, "fetch", "--quiet", timeout=180)
     except vl._GitError as e:
         return str(e)[:200]
+    # Non-interactive: a credential prompt must fail the fetch, not hang the gate.
+    env = dict(os.environ, GIT_TERMINAL_PROMPT="0")
+    env.setdefault("GIT_SSH_COMMAND", "ssh -o BatchMode=yes")
+    try:
+        r = subprocess.run(["git", "-C", str(root), "fetch", "--quiet"], capture_output=True, text=True,
+                           errors="replace", stdin=subprocess.DEVNULL, timeout=180, env=env)
+    except (OSError, subprocess.SubprocessError) as e:
+        return f"git fetch: {e}"[:200]
+    if r.returncode != 0:
+        return f"git fetch failed: {(r.stderr or r.stdout).strip()}"[:200]
     return None
+
+
+def _on_default_branch(root, sha):
+    """True when sha is in the clone and an ancestor of its default ref (the one that is ahead)."""
+    from . import vcs_local as vl
+    if not vl._existing(root, [sha]):
+        return False
+    _name, refs = vl._default_refs(root)
+    return bool(refs) and vl._is_ancestor(root, sha, refs[0])
 
 
 def _refresh(repo, gh, now_stamp, fetch):
@@ -162,12 +182,14 @@ def _refresh(repo, gh, now_stamp, fetch):
     reasons = []
     at = parse_iso(now_stamp) or datetime.datetime.now(datetime.timezone.utc)
     root, _level = rc._clone_for(repo)
+    clone_ok = False
     if not root:
         reasons.append(f"no registered project for {repo}: its clone can't be refreshed, so reverts can't be checked")
     elif not Path(str(root)).is_dir() or not vl._ok(root, "rev-parse", "--git-dir"):
         reasons.append(f"the project's clone is missing or not a git repository ({root}): it can't be refreshed, "
                        "so reverts can't be checked")
     else:
+        clone_ok = True
         err = (fetch or _fetch_clone)(root)
         if err:
             reasons.append(f"could not fetch the project's clone ({str(err)[:150]}): reverts since the last "
@@ -183,13 +205,18 @@ def _refresh(repo, gh, now_stamp, fetch):
     for d in rc.load_docs(repo):
         m = d.get("merge") or {}
         sc = d.get("escape_scan") or {}
-        if not (m.get("tier_at_merge") == "low" or m.get("by_agent")) or sc.get("tracked"):
+        if not (m.get("tier_at_merge") == "low" or m.get("by_agent")):
             continue
         t0 = parse_iso(m.get("merged_at"))
         if t0 is None or at > t0 + datetime.timedelta(days=rc.FIX_WINDOW_DAYS):
             continue  # a revert after the window doesn't count, so an untracked old merge doesn't block
-        reasons.append(f"escaped defects aren't tracked for {d['repo']}#{d['number']} "
-                       f"({str(sc.get('note') or 'no scan recorded')[:150]}): a revert of it can't be seen")
+        tag = f"{d['repo']}#{d['number']}"
+        if not sc.get("tracked"):
+            reasons.append(f"escaped defects aren't tracked for {tag} "
+                           f"({str(sc.get('note') or 'no scan recorded')[:150]}): a revert of it can't be seen")
+        elif clone_ok and not _on_default_branch(root, str(m.get("merge_commit_sha") or "").lower()):
+            reasons.append(f"the merge commit of {tag} isn't on the clone's default branch: "
+                           "a revert of it can't be seen")
     return reasons
 
 
@@ -212,7 +239,8 @@ def gate(url, gh=None, now=None, fetch=None) -> dict:
     out.update(project=project, mode=mode, allowed_tiers=list(tiers))
     if not tiers:
         reasons.append("auto-merge is off for this project (`project set auto_merge`)")
-    reasons += _refresh(repo, gh, now or now_iso(), fetch)
+    if not reasons:  # already waiting for the user whatever the refresh finds: skip the fetch
+        reasons += _refresh(repo, gh, now or now_iso(), fetch)
     trips = tripwires(repo, since)
     if trips:
         reasons += [f"tripwire: {t}; agent merges stay off in this repo until the user sets auto_merge again"
