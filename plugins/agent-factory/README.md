@@ -29,7 +29,7 @@ Names carry the rank, and each rank has one color wherever Claude Code shows age
 | chief | skill, runs in your session | Turns your request into assignments and starts the leads |
 | lead-eng | agent | Code work up to an open pull request; sizes each task and starts worker-implementer plus only the checkers its size needs (see [Team size](#team-size)) |
 | worker-implementer, worker-verifier, worker-tester, worker-reviewer | agents | Write the change; check it (the verifier tests and reviews in one pass, the tester and reviewer split the job on large changes); report back to lead-eng |
-| worker-risk | agent | Judges one open pull request's risk, read-only, and writes a review packet for `review record`; the chief starts it for unclassified or stale pull requests, and lead-eng for its own pull request (a dry run only) ([docs/risk-review.md](docs/risk-review.md)) |
+| worker-risk | agent | Judges one open pull request's risk, read-only, and writes a review packet for `review record`; the chief starts it for unclassified or stale pull requests, and lead-eng for each pull request it opens, which it records itself ([docs/risk-review.md](docs/risk-review.md)) |
 | lead-product | agent | Ideas, specs and issues |
 | lead-design | agent | Interface and interaction design |
 | lead-marketing | agent | Marketing plans; starts worker-writer and worker-brand for drafts and brand checks |

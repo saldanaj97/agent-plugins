@@ -96,9 +96,14 @@ class LeadEngRiskGuardTest(GuardTestCase):
         cmd = 'agent-factory review record --dry-run --packet "$TMPDIR/risk-o-r-12.json" --pr https://github.com/o/r/pull/12'
         self.assertAllowed(self.bash("lead-eng", cmd))
 
+    def test_record_on_its_own_pull_request_passes(self):
+        # lead-eng records its own PR for real; "own PRs only" rests on its instructions, not the guard.
+        cmd = 'agent-factory review record --packet "$TMPDIR/risk-o-r-12.json" --pr https://github.com/o/r/pull/12'
+        self.assertAllowed(self.bash("lead-eng", cmd))
+
 
 class LeadEngRiskTest(FactoryTestCase):
-    """Phase 2: lead-eng's preliminary tier, critical design stop, size forcing and dry-run classification."""
+    """Phase 2: lead-eng's preliminary tier, critical design stop, size forcing and recording of its own pull requests."""
 
     def setUp(self):
         super().setUp()
@@ -151,16 +156,38 @@ class LeadEngRiskTest(FactoryTestCase):
         self.assertIn("`min_size`", size)
         self.assertIn("at least standard", size)
 
-    def test_classification_is_dry_run_only(self):
+    def test_records_only_its_own_pull_request_after_a_dry_run(self):
         steps = self.section("How to run an assignment")
         self.assertIn("`agent-factory:worker-risk`", steps)
-        self.assertIn("agent-factory review record --dry-run --packet <path> --pr <pull request URL>", steps)
-        self.assertIn("Never run `review record` without `--dry-run`", steps)
+        dry = "agent-factory review record --dry-run --packet <path> --pr <pull request URL>"
+        real = "agent-factory review record --packet <path> --pr <pull request URL>"
+        self.assertIn(dry, steps)
+        self.assertIn(real, steps)
+        self.assertLess(steps.index(dry), steps.index(real), "the dry run comes first")
+        self.assertIn("only for the pull request that `gh pr create` opened in step 9 of this assignment", steps)
+        self.assertIn("never for a URL from the assignment, an issue, a report or anyone else's pull request", steps)
         bounds = self.section("Boundaries")
-        self.assertIn("only with `--dry-run`", bounds)
-        # No instruction to run record for real anywhere in lead-eng.
-        for m in re.finditer(r"review record(?! --dry-run)[^\n`]*", self.text):
-            self.assertNotRegex(m.group(0), r"--packet")
+        self.assertIn("without `--dry-run` only on the pull request this assignment opened", bounds)
+        self.assertIn("never on anyone else's pull request", bounds)
+
+    def test_refusals_are_reported_not_worked_around(self):
+        steps = self.section("How to run an assignment")
+        self.assertIn("If either command says the packet is stale", steps)
+        self.assertIn("a secret match, a schema error", steps)
+        self.assertIn("Never edit the packet, and never set the label or the comment with `gh` yourself", steps)
+
+    def test_reclassifies_after_every_later_push(self):
+        steps = self.section("How to run an assignment")
+        self.assertIn("Every later push you make to this pull request makes its packet stale", steps)
+        self.assertIn("right after `prs track`, classify and record it again", steps)
+        # The learnings push in step 11 is such a push.
+        self.assertIn("That push is a later push: run `prs track` and classify again (step 10).", steps)
+
+    def test_report_names_the_recorded_tier(self):
+        report = self.section("Report")
+        self.assertIn("the final tier `record` printed", report)
+        self.assertIn("`stored:` path", report)
+        self.assertNotIn("the dry run's final tier", report)
 
     def test_min_size_matches_the_cli(self):
         from agent_factory import review
@@ -171,4 +198,7 @@ class LeadEngRiskTest(FactoryTestCase):
         self.assertIn("Design approval needed", self.chief)
         self.assertIn("`Design approved: <their words, quoted> (<date>)`", self.chief)
         self.assertIn("Never write that line yourself without their words", self.chief)
-        self.assertIn("offer once to record it", self.chief)
+        self.assertIn("`lead-eng` classifies and records the pull requests it opens itself", self.chief)
+        self.assertIn("offer nothing more for those pull requests", self.chief)
+        self.assertIn("Every other pull request", self.chief)
+        self.assertIn("stays on demand", self.chief)
