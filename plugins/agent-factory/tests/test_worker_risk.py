@@ -241,3 +241,12 @@ class ChiefCalibrationGuardTest(GuardTestCase):
             self.assertBlocked(self.bash(role, self.AUDIT), role)
             self.assertBlocked(self.bash(role, self.RELAX), role)
             self.assertAllowed(self.bash(role, "agent-factory review audit --json"), role)
+
+    def test_quoted_verb_is_still_blocked(self):
+        self.assertBlocked(self.bash("lead-eng", 'agent-factory review "relax" --scope low --rule x'))
+        self.assertBlocked(self.bash("lead-eng", "agent-factory review 'audit' --pr=https://github.com/o/r/pull/1"))
+
+    def test_searching_or_a_later_dry_run_is_not_blocked(self):
+        self.assertAllowed(self.bash("lead-eng", 'grep -n "review relax" plugins/agent-factory/docs/risk-review.md'))
+        self.assertAllowed(self.bash("worker-risk", "agent-factory review audit --json\n"
+                                     "agent-factory review record --dry-run --packet f --pr https://github.com/o/r/pull/1"))

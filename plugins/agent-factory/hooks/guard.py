@@ -437,7 +437,10 @@ def check_bash(role, command, cwd, lessons):
             block("lesson accept and lesson forget are the user's decisions; ask the main session.")
         if re.search(r"\bproject\s+remove\b", command):
             block("removing a project is the user's decision; ask the main session.")
-        if re.search(r"\breview\s+relax\b", command) or re.search(r"\breview\s+audit\b[^|;&]*--pr\b", command):
+        # Printed or searched text is blanked first (grep "review relax" is fine); quotes are then dropped,
+        # so review "relax" still reads as the command.
+        ran = re.sub(r"[\"'\\]", "", mask_quoted_text(command))
+        if re.search(r"\breview\s+relax\b", ran) or re.search(r"\breview\s+audit\b[^|;&\n]*--pr\b", ran):
             block("audit results and relaxations are recorded by the main session; return your packet instead.")
         bare = re.sub(r"[\"'\\]", "", command)
         if re.search(r"\bproject\s+(set\s+(vcs\.|level\s*=|third_party\s*=)|init\b.*--vcs-)", bare):

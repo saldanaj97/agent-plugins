@@ -159,7 +159,10 @@ def sync(gh=None, repo=None, now=None) -> dict:
     for doc in docs:
         r, n = doc["repo"], doc["number"]
         if doc.get("merge"):
-            continue  # final; a closed PR is read again, since it can be reopened and merged
+            continue  # final
+        closed = parse_iso((doc.get("closed") or {}).get("closed_at") or (doc.get("closed") or {}).get("recorded_at"))
+        if closed and (now - closed).days > SCAN_GIVE_UP_DAYS:
+            continue  # a closed PR is read again for 30 days, in case it is reopened and merged
         try:
             pr = json.loads(gh([f"repos/{r}/pulls/{n}"]))
             if not isinstance(pr, dict):
@@ -210,8 +213,14 @@ def _apply_pr(doc, pr, labels, stamp):
     out = {}
     tier = latest_tier(doc)
     head = (doc.get("latest") or "").lower()
-    # While a record's own label write is unfinished, the label is ours and stale, not a person's.
-    ov = None if doc.get("label_pending") else label_override(labels, tier)
+    # While a record's own label write is unfinished, the label is ours and stale, not a person's. Once
+    # GitHub shows the pending tier, the write happened: clear the mark, and read overrides again.
+    pending = doc.get("label_pending")
+    if pending and f"{LABEL_PREFIX}{pending}" in labels:
+        doc.pop("label_pending", None)
+        out["label_confirmed"] = True
+        pending = None
+    ov = None if pending else label_override(labels, tier)
     if ov and add_override(doc, head, ov, "sync", stamp):
         out.update(override=ov, head=head)
     if pr.get("merged_at") or pr.get("merged"):
@@ -310,6 +319,16 @@ def scan_escapes(doc, now) -> dict:
         reverted = bool(rv) and any(x and (x.startswith(rv.group(1).lower()) or rv.group(1).lower().startswith(x))
                                     for x in (sha, pr_head))
         sm = REVERT_SUBJECT_RE.match(c["subject"])
+        texts = [c]
+        if len(c["parents"]) >= 2:  # a merge-commit revert PR: the revert is on the merged branch
+            texts += vl._log(root, "-n50", f"{c['parents'][0]}..{c['parents'][1]}")
+        for b in texts[1:]:
+            rv2 = vl.REVERT_SHA_RE.search(b["body"])
+            sm2 = REVERT_SUBJECT_RE.match(b["subject"])
+            if (rv2 and any(x and (x.startswith(rv2.group(1).lower()) or rv2.group(1).lower().startswith(x))
+                            for x in (sha, pr_head))) or (sm2 and msub and sm2.group(1) == msub) \
+                    or reverts_pr.search(b["body"]):
+                reverted = True
         if reverted or (sm and msub and sm.group(1) == msub) or reverts_pr.search(c["body"]):
             escapes.append({"type": "revert", "sha": c["sha"], "subject": c["subject"][:200],
                             "days_after": days, "files": sorted(mfiles)[:vl.MAX_FILES]})
@@ -324,7 +343,7 @@ def scan_escapes(doc, now) -> dict:
                             "files": shared[:vl.MAX_FILES]})
     tip_rows = vl._log(root, "-1", ref)
     past = bool(tip_rows) and tip_rows[0]["time"] > end
-    if capped:
+    if capped and not give_up:
         return {"escapes": escapes, "done": False, "tracked": True, "failed": True,
                 "note": f"more than {vl.MAX_COMMITS} commits in the window; the scan is incomplete"}
     return {"escapes": escapes, "done": (nowt > end and past) or give_up, "tracked": True}

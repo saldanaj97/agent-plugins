@@ -197,6 +197,19 @@ class SyncTest(FactoryTestCase):
         rc.sync(gh=SyncGH({"repos/o/r/pulls/12": pr(labels=["risk:low"])}), now=NOW)
         self.assertNotIn("overrides", doc())
 
+    def test_sync_confirms_a_pending_label_then_reads_overrides_again(self):
+        stored(number=12, tier="high", label_pending="high")
+        rc.sync(gh=SyncGH({"repos/o/r/pulls/12": pr(labels=["risk:high"])}), now=NOW)
+        self.assertNotIn("label_pending", doc())
+        rc.sync(gh=SyncGH({"repos/o/r/pulls/12": pr(labels=["risk:low"])}), now=NOW)
+        self.assertEqual(doc()["overrides"][0]["to"], "low")
+
+    def test_closed_pr_is_not_read_after_30_days(self):
+        stored(number=12, closed={"closed_at": "2026-10-01T00:00:00Z"})
+        gh = SyncGH({})
+        rc.sync(gh=gh, now=NOW)
+        self.assertEqual(gh.calls, [])
+
     def test_failed_label_write_is_not_an_override_at_the_next_record(self):
         class Failing(FakeGH):
             def __call__(self, args, paginate=False):
@@ -283,6 +296,15 @@ class EscapeScanTest(FactoryTestCase):
         self.git("add", "a.py")
         self.git("commit", "-q", "-m", 'Revert "Add feature (#12)" (#13)', "-m", "Reverts o/r#12",
                  t=self.T0 + 86400)
+        res = rc.scan_escapes(self.merged_doc(), NOW)
+        self.assertEqual([e["type"] for e in res["escapes"]], ["revert"])
+
+    def test_revert_merged_with_a_merge_commit_is_a_revert(self):
+        self.git("checkout", "-q", "-b", "revert-12")
+        self.git("revert", "--no-edit", self.merge, t=self.T0 + 3600)
+        self.git("checkout", "-q", "main")
+        self.git("merge", "--no-ff", "-q", "-m", "Merge pull request #13 from o/revert-12", "revert-12",
+                 t=self.T0 + 7200)
         res = rc.scan_escapes(self.merged_doc(), NOW)
         self.assertEqual([e["type"] for e in res["escapes"]], ["revert"])
 
