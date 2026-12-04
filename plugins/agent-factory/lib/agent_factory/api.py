@@ -39,14 +39,16 @@ def context_text(role: str, project: Optional[str]) -> str:
     return _lessons.context_text(role, project)
 
 
-def session_context_text(project: Optional[str], session_id: Optional[str] = None, status_line: str = "") -> str:
+def session_context_text(project: Optional[str], session_id: Optional[str] = None, status_line: str = "",
+                         *, claude_workflow: bool = True) -> str:
     """The lessons for the main session; with a session id, records what was injected."""
-    return _lessons.session_context_text(project, session_id, status_line)
+    return _lessons.session_context_text(project, session_id, status_line, claude_workflow=claude_workflow)
 
 
-def session_refresh_text(project: Optional[str], session_id: Optional[str], status_line: str = "") -> str:
+def session_refresh_text(project: Optional[str], session_id: Optional[str], status_line: str = "",
+                         *, claude_workflow: bool = True) -> str:
     """What changed for this session since it last loaded lessons; empty when nothing did."""
-    return _lessons.session_refresh_text(project, session_id, status_line)
+    return _lessons.session_refresh_text(project, session_id, status_line, claude_workflow=claude_workflow)
 
 
 def status_line(project: Optional[str], mark_seen: bool = False) -> str:

@@ -9,7 +9,9 @@ import json
 import os
 import sys
 
-PLUGIN_ROOT = os.environ.get("CLAUDE_PLUGIN_ROOT") or os.path.dirname(
+IS_CODEX = os.environ.get("AGENT_FACTORY_RUNTIME") == "codex"
+ROOT_ENV = "PLUGIN_ROOT" if IS_CODEX else "CLAUDE_PLUGIN_ROOT"
+PLUGIN_ROOT = os.environ.get(ROOT_ENV) or os.path.dirname(
     os.path.dirname(os.path.realpath(__file__))
 )
 LIB = os.path.join(PLUGIN_ROOT, "lib")
@@ -47,7 +49,7 @@ def registered_project(api, cwd):
 
 
 def emit_context(event, text):
-    """Print hookSpecificOutput JSON that adds text to Claude's context."""
+    """Print hookSpecificOutput JSON that adds text to the session context."""
     if text:
         print(json.dumps({"hookSpecificOutput": {"hookEventName": event, "additionalContext": text}}))
 
