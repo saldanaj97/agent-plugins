@@ -19,7 +19,9 @@ SCHEMA = 1
 TOP_KEYS = {"schema", "pr", "classified_at", "policy", "risk", "intent", "decisions", "validation", "changes",
             "regressions", "concerns", "audit"}
 PR_KEYS = {"repo", "number", "url", "title", "author", "base", "head_sha", "factory"}
-RISK_KEYS = {"tier", "floor", "confidence", "categories", "factors", "rationale", "escalations"}
+RISK_KEYS = {"tier", "floor", "confidence", "categories", "factors", "rationale", "escalations", "experimental"}
+# Experimental low candidates (section 4), tracked apart in calibration. A tag only: no rule reads it.
+EXPERIMENTAL = ("bug_fix", "dependency_update", "refactor", "cosmetic_ui", "ui_behavior")
 FACTORS = ("blast_radius", "reversibility", "complexity", "test_coverage", "uncertainty")
 RATINGS = ("low", "medium", "high")
 CONFIDENCE = ("high", "medium", "low")
@@ -123,6 +125,7 @@ def validate(packet) -> dict:
     v.enum(risk.get("tier"), "risk.tier", TIERS, required=True)
     v.enum(risk.get("confidence"), "risk.confidence", CONFIDENCE, required=True)
     v.text(risk.get("rationale"), "risk.rationale")
+    v.enum(risk.get("experimental"), "risk.experimental", EXPERIMENTAL)
     factors = v.obj(risk.get("factors"), "risk.factors", required=True)
     if isinstance(risk.get("factors"), dict):
         missing = [f for f in FACTORS if f not in factors]

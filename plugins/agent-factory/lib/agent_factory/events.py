@@ -12,10 +12,12 @@ from pathlib import Path
 from . import paths
 from .util import AFError, locked, now_iso, read_json, write_json
 
-KINDS = (
+CORE_KINDS = (
     "prompt", "stated_rule_candidate", "subagent_report", "permission_denied",
     "tool_denied", "pr_outcome", "lesson_feedback", "note",
-    # Version control signals, recorded by `agent-factory vcs sync` only for opted-in projects.
+)
+# Version control signals, recorded by `agent-factory vcs sync` only for opted-in projects.
+VCS_KINDS = (
     "user_commit",          # local: a commit the user added on top of work the factory handed back
     "post_merge_fix",       # local: a revert or quick fix of factory work after it merged
     "check_failure",        # factory-prs: CI checks that failed on a factory push
@@ -23,7 +25,19 @@ KINDS = (
     "user_review",          # all: the user's review of a pull request the factory didn't open
     "issue_outcome",        # all: an issue closed as not planned, or a bug traced to factory work
 )
-VCS_KINDS = KINDS[8:]
+# Risk review (docs/risk-review.md, phase 3), written only by `agent-factory review` commands. The
+# reviews store (<data>/reviews/) is the record calibration counts; these events are its log.
+REVIEW_KINDS = (
+    "review_classified",    # a real `review record` stored a packet, set the label and the comment
+    "review_override",      # a person changed a PR's risk:<tier> label away from the recorded tier
+    "review_audit",         # a low-tier PR was picked for the random audit, or its audit result recorded
+)
+KINDS = CORE_KINDS + VCS_KINDS + REVIEW_KINDS
+# Records, not learning signals: kept in the log, never pending for the brain, so recording a
+# classification doesn't start a brain run with nothing to learn. review_override stays a signal.
+RECORD_KINDS = ("review_classified", "review_audit")
+# What `agent-factory event add` may write: the review kinds come only from the review commands.
+ADDABLE_KINDS = CORE_KINDS + VCS_KINDS
 MAX_TEXT = 4000
 
 
@@ -127,11 +141,11 @@ def _after_cursor(events, cursor):
 
 
 def pending(bucket_list, limit=None):
-    """Events after the brain's cursor, oldest first, across the given buckets."""
+    """Events after the brain's cursor, oldest first, across the given buckets; RECORD_KINDS left out."""
     cursor = load_state()["cursor"]
     out = []
     for b in bucket_list:
-        out += _after_cursor(read_bucket(b), cursor.get(b))
+        out += [e for e in _after_cursor(read_bucket(b), cursor.get(b)) if e.get("kind") not in RECORD_KINDS]
     out.sort(key=lambda e: (_ms(e.get("id")), e.get("id")))
     if limit is not None and limit >= 0:
         out = out[:limit]
