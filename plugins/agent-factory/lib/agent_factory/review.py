@@ -265,11 +265,44 @@ def store(recorded) -> Path:
         if not isinstance(doc.get("history"), list):
             doc["history"] = []
         doc.update({"repo": pr["repo"], "number": pr["number"], "url": pr.get("url"), "latest": pr["head_sha"]})
+        doc.pop("stale", None)  # record classifies the PR's current head, so no stale mark survives it
         doc["heads"][pr["head_sha"]] = recorded
         doc["history"].append({"head_sha": pr["head_sha"], "tier": recorded["risk"]["tier"],
                                "recorded_at": recorded["recorded_at"]})
         write_json(f, doc)
     return f
+
+
+def mark_stale(repo, number, head_sha, now=None):
+    """Phase 2, for `prs sync`: mark a stored packet stale when the PR's head moved past it.
+
+    Writes a top-level `stale: {head_sha, classified, tier, detected_at}` and leaves `latest`, `heads`
+    and `history` alone; `record` removes it. Returns what changed, or None when nothing did:
+    {"action": "marked", ...} for a new head (again for each later head), {"action": "cleared"} when the
+    head is back at the classified sha. No packet, or the same head already marked, returns None."""
+    head = (head_sha or "").lower()
+    f = store_file(repo, number)
+    if not head or not f.exists():
+        return None
+    with locked(paths.lock_file()):
+        doc = read_json(f, None)
+        if not isinstance(doc, dict) or not doc.get("latest"):
+            return None
+        latest = str(doc["latest"]).lower()
+        mark = doc.get("stale") if isinstance(doc.get("stale"), dict) else None
+        if head == latest:
+            if mark is None:
+                return None
+            doc.pop("stale", None)
+            write_json(f, doc)
+            return {"action": "cleared", "classified": latest}
+        if mark and str(mark.get("head_sha") or "").lower() == head:
+            return None
+        entry = (doc.get("heads") or {}).get(doc["latest"]) if isinstance(doc.get("heads"), dict) else None
+        tier = ((entry or {}).get("risk") or {}).get("tier") if isinstance(entry, dict) else None
+        doc["stale"] = {"head_sha": head, "classified": latest, "tier": tier, "detected_at": now or now_iso()}
+        write_json(f, doc)
+        return {"action": "marked", **doc["stale"]}
 
 
 def _vcs_level(owner, name):
