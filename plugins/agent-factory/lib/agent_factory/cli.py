@@ -856,8 +856,9 @@ def build_parser():
                                                                                     "worker-risk with --packet, else user)")
     x.add_argument("--note", help="one line about the result")
     x.add_argument("--json", action="store_true")
-    x = rvs.add_parser("gate", help="whether lead-eng may merge its own pull request without asking (read-only "
-                                    "GitHub); when it may, writes a 15-minute merge ticket the guard checks and "
+    x = rvs.add_parser("gate", help="whether lead-eng may merge its own pull request without asking (fetches the "
+                                    "project's clone and refreshes the repository's merge and revert records first, "
+                                    "then reads GitHub; never writes to it); when it may, writes a 15-minute merge ticket the guard checks and "
                                     "prints the merge command. Exit 1 when the user merges")
     x.add_argument("pr", help="the pull request URL")
     x.add_argument("--json", action="store_true")
