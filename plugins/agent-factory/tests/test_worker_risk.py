@@ -80,6 +80,23 @@ class WorkerRiskGuardTest(GuardTestCase):
         self.assertAllowed(self.bash("worker-risk", cmd))
 
 
+class LeadEngRiskGuardTest(GuardTestCase):
+    """The commands lead-eng.md prescribes for risk pass the guard (the guard itself is unchanged)."""
+
+    def test_planned_paths_heredoc_passes_even_listing_a_policy_file(self):
+        # Writing $TMPDIR/plan.txt is not a policy write, though it names one; the guard must allow it.
+        cmd = ("cat > \"$TMPDIR/plan.txt\" <<'EOF'\nsrc/auth/\n.agents/review-policy.json\nEOF\n"
+               "agent-factory review floor --paths \"$TMPDIR/plan.txt\" --policy-ref main --json")
+        self.assertAllowed(self.bash("lead-eng", cmd))
+
+    def test_diff_floor_passes(self):
+        self.assertAllowed(self.bash("lead-eng", "agent-factory review floor --base abc123 --json"))
+
+    def test_dry_run_passes(self):
+        cmd = 'agent-factory review record --dry-run --packet "$TMPDIR/risk-o-r-12.json" --pr https://github.com/o/r/pull/12'
+        self.assertAllowed(self.bash("lead-eng", cmd))
+
+
 class LeadEngRiskTest(FactoryTestCase):
     """Phase 2: lead-eng's preliminary tier, critical design stop, size forcing and dry-run classification."""
 
@@ -95,12 +112,24 @@ class LeadEngRiskTest(FactoryTestCase):
 
     def test_preliminary_floor_runs_before_the_implementer(self):
         risk = self.section("Risk before the implementer")
-        self.assertIn("agent-factory review floor --paths <file> --json", risk)
+        self.assertIn("agent-factory review floor --paths <file> --policy-ref <base branch> --json", risk)
         self.assertIn("Before step 4", risk)
         steps = self.section("How to run an assignment")
         # The section that computes the tier comes before the steps that start the implementer.
         self.assertLess(self.text.index("## Risk before the implementer"), self.text.index("## How to run an assignment"))
         self.assertIn("Start one implementer", steps)
+
+    def test_the_numbered_steps_point_at_the_preliminary_tier(self):
+        steps = self.section("How to run an assignment")
+        self.assertIn('see "Risk before the implementer"', steps)
+        self.assertIn("--policy-ref <base branch>", steps)
+        self.assertIn("--policy-ref <base branch>", self.section("Risk before the implementer"))
+
+    def test_docs_exemption_yields_to_min_size(self):
+        self.assertIn("This doesn't apply when `min_size` is `standard`", self.section("Size the work"))
+
+    def test_correction_round_refloors_the_diff(self):
+        self.assertIn("run the diff floor of step 5 again", self.section("How to run an assignment"))
 
     def test_critical_without_approval_stops_with_a_blocker(self):
         risk = self.section("Risk before the implementer")
