@@ -1,6 +1,6 @@
 # Risk-adaptive review
 
-Status: four decisions made by the user on 2026-12-02 (marked "user" below); the rest are proposed. Phases 1a (policy and floor check), 1b (`review record`, label and comment, policy guard), 1c (`review queue`, the `worker-risk` judge, chief integration), 1d (backtest) and 2 (lead-eng integration, critical design stop, stale marking in `prs sync`) are built and tested against a fake `gh`. Neither `worker-risk` nor the phase 2 lead-eng steps have run as live agents. One label and comment have been posted to a real PR (section 8); nothing below is measured.
+Status: four decisions made by the user on 2026-12-02 (marked "user" below); the rest are proposed. Phases 1a (policy and floor check), 1b (`review record`, label and comment, policy guard), 1c (`review queue`, the `worker-risk` judge, chief integration), 1d (backtest), 2 (lead-eng integration, critical design stop, stale marking in `prs sync`) and 3 (calibration: review events, overrides, escaped-defect tracking for every classified PR, the random audit, `review calibrate`, relaxations as proposed lessons) are built and tested against a fake `gh` and throwaway git repositories. Neither `worker-risk` nor the phase 2 lead-eng steps have run as live agents, and phase 3 has no real data: no `review sync` or `review calibrate` has run on real PRs. One label and comment have been posted to a real PR (section 8); nothing below is measured.
 
 Plan of record in Notion: "Agent Factory — Risk-Adaptive Code Review" (Documents). This file is the repo copy of the design, the decisions and the evidence.
 
@@ -32,13 +32,14 @@ Claude Approvals: verified that it needs a Team or Enterprise Claude plan and th
 
 | Point | Use |
 | --- | --- |
-| `agent-factory` CLI | New `review` command group: `floor`, `record`, `queue` |
+| `agent-factory` CLI | New `review` command group: `floor`, `record`, `queue`, `backtest`; phase 3 adds `sync`, `calibrate`, `audit`, `relax` |
 | `lead-eng` before step 4, step 5 and step 10 | Phase 2 (built): preliminary tier from `review floor --paths`, stop before the implementer when it is critical; re-floor the diff after the receipt; classify the PR it opened with `worker-risk`, dry-run it, then `record` it; again after each later push |
 | `prs sync` | Phase 2 (built): mark a tracked PR's stored packet stale when its head moved |
 | chief "what is waiting" | Phase 1c (built): pull requests in `review queue` order; the chief starts `worker-risk` and runs `review record` when the user asks to classify |
 | `guard.py` | Phase 1b (built): block roles from editing review-policy files |
-| lessons `HARD_LIMITS` | Phase 3: policy relaxations proposed as `loosens: skip-review` lessons |
-| events | Phase 3: `review_classified`, `review_override`, `review_audit` kinds |
+| lessons `HARD_LIMITS` | Phase 3 (built): `review relax` files a policy relaxation as a proposed lesson with `loosens: skip-review`; it waits for the user |
+| events | Phase 3 (built): `review_classified`, `review_override`, `review_audit` kinds, written only by the review commands; the reviews store is the record calibration counts |
+| chief | Phase 3 (built): "Calibration": `review sync` then `review calibrate` on the user's ask; runs pending audits with a fresh `worker-risk`; relaxes only on the user's ask |
 
 ## 3. Decisions
 
@@ -77,6 +78,16 @@ Claude Approvals: verified that it needs a Team or Enterprise Claude plan and th
 | 2026-12-04 | user | `min_size: standard` overrides lead-eng's "docs or config only needs no checker" rule, except for Markdown files (any `*.md`, agent instructions such as `AGENTS.md` included) and anything under `.claude/`: `min_size` is computed from the floor of the other files. CI workflows, deploy and service files floor high and get a verifier | A verifier adds little to a Markdown or `.claude/` change, which the lead reads itself; a CI or deploy change can break builds and releases | Size only: these files keep their risk tier, so `AGENTS.md` still shows high in the queue. A `.claude/` hook or settings change gets no checker. A rename counts as exempt only when both paths are |
 | 2026-12-03 | phase 2 | `review floor --paths` takes files and folders, not globs. A folder (trailing `/`) or an entry with no extension gets a probe file inside it so folder globs match; a glob entry is refused | A glob can't be matched against the policy's globs; guessing that an extensionless name is a folder can only raise the floor | `Makefile` or `Dockerfile` entries are also probed as folders (harmless: only a folder glob could add a match) |
 | 2026-12-03 | phase 2 | Stale marking: `prs sync` calls `review.mark_stale` with the PR it already read, for open tracked PRs at every `vcs.level`. It writes a top-level `stale: {head_sha, classified, tier, detected_at}` and leaves `latest`, `heads` and `history` alone; it is idempotent per head, cleared when the head returns to the classified sha, and removed by the next `record`. Merged and closed PRs are not marked | No new GitHub call; the stored record stays the history of what was classified. Delta reclassification is scoped down: the judge re-reads the whole PR, and `stale.classified` keeps the last classified sha for phase 3 | Only tracked (factory) PRs get a mark; `review queue` still derives staleness from the head for every PR, so the two agree on state but only factory PRs carry it on disk |
+| 2026-12-04 | phase 3 | The reviews store is the record and the `review_*` events are its log. Overrides, the merge or close, escaped defects and the audit live on the PR's store doc, written under the factory lock; `review calibrate` counts from the store only. `event add` can no longer write the review kinds | A role can't fake calibration data with a hand-written event, and a re-record can't double-count | Two places carry the same facts; the store wins when they differ |
+| 2026-12-04 | phase 3 | `review_classified` and `review_audit` are records, not learning signals: they are left out of the brain's pending signals. `review_override` stays a signal, trust `account` (the label changes under the user's login) | Otherwise every `record` would start a brain run with nothing to learn | The brain sees only overrides; it reads the rest by grepping the event files when it pairs signals |
+| 2026-12-04 | phase 3 | An override is a PR carrying exactly one valid `risk:<tier>` label that differs from the recorded tier of its latest classified head. `review record` detects it from the label read it already makes, before replacing the label; `review sync` detects it between records. No label, several, or an unknown tier is unclear, not an override. Deduped per head and target tier. The stored tier stays the computed one, and the next `record` puts its own label back, with a warning naming the override | No extra GitHub call in `record`; nothing a person does can put a tier below the floor | A person who raised a label must raise it again after a reclassification; the override is still counted |
+| 2026-12-04 | phase 3 | `review sync` reads each stored PR that isn't merged or closed (one read-only call: labels, state, merge sha, head) and records the merge with `tier_at_merge`: the tier recorded for the merged head, or none. Only a merge at a head classified low is a low merge | A PR that went stale before merging wasn't reviewed at the tier it showed | Stale merges are counted apart, as merged at an unclassified head |
+| 2026-12-04 | phase 3 | Escaped defects for every classified PR, not only factory work: `review sync` scans the registered project's local clone, first-parent default branch, from the merge commit to 7 days after it. A revert names the merge commit or the PR head, or its subject is `Revert "<merge commit subject>"`; a quick fix has a fix word and touches a file the merge touched, or names the PR (`#n`) with a fix word. Results go on the store doc, never as `post_merge_fix` (the brain reads that as a correction of factory work). A scan is done once the window is over and the clone has history past it, or 30 days after it ends | Rule 5 already ties low to `vcs.level` local or higher, so the clone is where defects can be measured; a per-PR window survives a merge sha that arrives late, which a shared cursor wouldn't | Needs a fetched clone; a PR in a repo with no registered project or `vcs.level off` is reported as not tracked. A corrective PR that names neither the PR nor a shared file is missed |
+| 2026-12-04 | phase 3 | The audit picks 1 in 10 low-tier PRs with sha256 over seed `20261204` and `owner/repo#n` (not the head), at the first `record` that makes the PR low; the pick stays on the store doc. An audit is a fresh `worker-risk` run (told not to read stored classifications) recorded with `review audit --pr --packet`, or a reviewer's or the user's `--tier` and `--max-finding`. Only sampled PRs can be audited, so the sample stays random. A high or critical finding fails the criterion | A push doesn't re-roll the pick; a fresh judge is independent of the first | Few low PRs means few audits: the report shows "0 of 4 sampled" as it is, with no forced minimum |
+| 2026-12-04 | phase 3 | Experimental low candidates are tagged by the judge in an optional `risk.experimental` (`bug_fix`, `dependency_update`, `refactor`, `cosmetic_ui`, `ui_behavior`); no rule reads it, and the report tracks each class apart | Nothing tagged them, and the schema rejects unknown keys | A class depends on the judge's tag |
+| 2026-12-04 | phase 3 | `review calibrate` reads only (the store, plus the offline backtest cache when it exists). Each criterion prints "n of 30, too small to judge" below 30 PRs, never a bare rate. Tightening is a recommendation in the report (one revert of a low merge, a high audit finding, or two raised overrides or quick fixes sharing a category or experimental class) | Section 8: tighten after one severe or two repeated failures; policy changes by a PR the user approves | Nothing tightens by itself |
+| 2026-12-04 | phase 3 | `review relax --scope <experimental class, repo-only category, or low> --rule` files a proposed lesson with `loosens: skip-review`, roles chief, lead-eng and worker-risk. It is refused for a global floor category, below 30 classified PRs in scope, above 10% raised overrides, below 30 merges with a finished escaped-defect scan, with any escape, pending audit or high audit finding in scope, and when one for the scope was filed before (retired ones included). Accepting it records the user's approval only: no code reads lessons into the floor or the tier rules | Relaxation needs evidence and the user's acceptance (section 8), and global floors are never lowered | An accepted relaxation changes nothing until the user acts on it (a repo policy change, or the merge rules in their own instructions) |
+| 2026-12-04 | phase 3 | Deferred: the 1b/1d rule "low confidence on a protected category gives critical" stays unchanged; the report shows the judge's confidence, how many protected PRs had low confidence, how many the rule made critical and how many of those a person lowered. Delta reclassification stays deferred (phase 2): the judge re-reads the whole PR. Review minutes (`review open` timing and a weekly self-report) are deferred: nothing has run live, so there are no review sessions to time | The rule needs measured confidence, which needs live judge runs; timing needs a review workflow that exists only after the pilot | The 30-PR pilot will report overrides and defects but not review effort |
 | 2026-12-03 | Claude, for the user | Close the last two recall misses with global rules rather than repo overrides. The rules are the `data-integrity` paths `**/sync[-_.]*` and `**/*[-_.]sync[-_.]*`, which skip `async`, and the `secrets` pattern for secret-bearing environment variable names (`*_API_KEY`, `*_SECRET`, `*_ACCESS_TOKEN`, ...; case-sensitive) | Offline, the sync globs hit only sync-engine code and two test files, which `not_in_tests` exempts. The environment variable pattern changed one floor, the missed PR, and added no false positive | The environment variable pattern also fires on docs that name such variables; 3 of the remaining false positives carry it alongside other hits |
 
 ## 4. Risk policy
@@ -133,6 +144,13 @@ Stored at `<data>/reviews/<owner>-<repo>-<n>.json` as `{repo, number, url, lates
 
 A newer head on a tracked PR also adds `stale: {head_sha, classified, tier, detected_at}` (phase 2, `prs sync`); the next `record` removes it.
 
+Phase 3 adds, at the top level, kept across records:
+
+- `overrides: [{head_sha, from, to, direction, source, detected_at}]` (`record` or `sync`);
+- `merge: {merged_at, merge_commit_sha, head_sha, base, tier_at_merge, recorded_at}` or `closed: {closed_at, recorded_at}` (`sync`);
+- `escapes: [{type: revert|fix, sha, subject, days_after, files, detected_at}]` and `escape_scan: {done, tracked, checked_at, note}` (`sync`);
+- `audit: {sampled, seed, head_sha, tier, picked_at, result: {tier, max_finding, high_finding, by, head_sha, note, recorded_at}}` (`record`, then `review audit`).
+
 `agent-factory review record --packet FILE|- --pr URL [--dry-run] [--json]` (built in 1b):
 
 1. Validates the packet: required `schema` 1, `pr.repo/number/head_sha`, `risk.tier/confidence/factors` (the five factors, each a rating and a why), `intent.objective`, `validation.independent` (a boolean). Unknown top-level keys, unknown factors and bad enums are rejected with every problem listed.
@@ -156,6 +174,7 @@ A newer head on a tracked PR also adds `stale: {head_sha, classified, tier, dete
     "factors": {"blast_radius": {"rating": "low", "why": ""}, "reversibility": {}, "complexity": {},
                 "test_coverage": {}, "uncertainty": {}},
     "rationale": "",
+    "experimental": "bug_fix|dependency_update|refactor|cosmetic_ui|ui_behavior (optional, a tag only)",
     "escalations": ["confidence low: medium -> high"]
   },
   "intent": {"objective": "", "issue": "", "context": ""},
@@ -199,12 +218,12 @@ Human merge approval stays. No auto-merge until reliability is shown and the use
 | 1c (built) | `worker-risk` agent, `review queue`, chief integration | 1 day |
 | 1d (built) | `review backtest`; backtest on the last 30 closed PRs per repo; labeled sample; pattern additions | half a day + user time |
 | 2 (built) | lead-eng integration (preliminary floor, `min_size`, classification and recording of lead-eng's own PRs), critical pre-approval stop, stale marking in `prs sync`; delta reclassification deferred | 1 day |
-| 3 | Events, weekly calibration report, 10% random audit of low tier, relaxations as proposed lessons | 1 day |
+| 3 (built) | Review events, overrides, escaped-defect tracking for every classified PR (`review sync`), weekly calibration report (`review calibrate`), 10% random audit of low tier (`review audit`), relaxations as proposed lessons (`review relax`); the confidence rule, delta reclassification and review minutes deferred | 1 day |
 | 4 | Auto-merge for a narrow class, only on user approval with pilot evidence | not scheduled |
 
 ## 8. Evaluation
 
-Baseline (before phase 2): per repo, PR count per week, median time to merge, median diff size (from GitHub). Human review minutes: not captured today; phase 3 adds `review open <pr>` timing from the queue plus a weekly self-report.
+Baseline (before phase 2): per repo, PR count per week, median time to merge, median diff size (from GitHub). Human review minutes: not captured. Phase 3 deferred `review open <pr>` timing and the weekly self-report until the pilot has live review sessions (section 3).
 
 Acceptance criteria:
 
@@ -288,4 +307,8 @@ Guard limits: the guard blocks factory roles' Edit and Write calls on `.agents/r
 
 Verified on the first real post (saldanaj97/trading#36, 2026-12-03): adding a `risk:<tier>` label the repository doesn't have yet creates it (grey, `ededed`), and a second `record` on the same head keeps the label and leaves the one comment unchanged.
 
-Open: review-time capture method, `vcs.level` per project (escaped-defect signals need `local` or higher), audit sample size per project.
+Open: review-time capture method; `vcs.level` per project (escaped-defect tracking needs `local` or higher and a fetched clone); whether 1 in 10 gives enough audits per project at the pilot's volume.
+
+### Calibration (phase 3)
+
+Weekly: `agent-factory review sync`, then `agent-factory review calibrate`. Nothing has run on real data yet; the first real report will show every criterion as too small to judge until 30 PRs are classified.

@@ -202,3 +202,34 @@ class LeadEngRiskTest(FactoryTestCase):
         self.assertIn("offer nothing more for those pull requests", self.chief)
         self.assertIn("Every other pull request", self.chief)
         self.assertIn("stays on demand", self.chief)
+
+
+class Phase3InstructionsTest(FactoryTestCase):
+    """Phase 3: the judge's experimental tag and independence, and the chief's calibration steps."""
+
+    def test_worker_risk_tags_experimental_and_judges_independently(self):
+        text = AGENT.read_text(encoding="utf-8")
+        for cls in rpk.EXPERIMENTAL:
+            self.assertIn(f"`{cls}`", text)
+        self.assertIn("never lowers your tier", text)
+        self.assertIn("Judge independently", text)
+        self.assertIn("not `sync`, `audit` or `relax`", text)
+
+    def test_chief_audits_with_review_audit_never_record(self):
+        text = (PLUGIN_ROOT / "skills" / "chief" / "SKILL.md").read_text(encoding="utf-8")
+        self.assertIn("agent-factory review sync", text)
+        self.assertIn("agent-factory review calibrate", text)
+        self.assertIn("agent-factory review audit --pr <url> --packet <path>`, never `review record`", text)
+        self.assertIn("Only when the user asks, and only with `agent-factory review relax", text)
+
+    def test_brain_treats_overrides_as_evidence_only(self):
+        text = (PLUGIN_ROOT / "agents" / "brain.md").read_text(encoding="utf-8")
+        self.assertIn("`review_override`", text)
+        self.assertIn("never one that lowers a tier or loosens review", text)
+
+
+class ChiefCalibrationGuardTest(GuardTestCase):
+    def test_calibration_commands_pass(self):
+        for cmd in ("agent-factory review sync", "agent-factory review calibrate",
+                    'agent-factory review audit --pr https://github.com/o/r/pull/12 --packet "$TMPDIR/risk-o-r-12.json"'):
+            self.assertAllowed(self.bash("chief", cmd))
