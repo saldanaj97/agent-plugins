@@ -12,7 +12,8 @@ from .util import AFError, locked, now_iso, read_json, write_json
 
 TRACKERS = ("local", "linear", "github")
 FIELDS = ("name", "about", "root", "remote", "tracker.kind", "tracker.linear_team", "tracker.linear_project",
-          "vcs.level", "vcs.third_party")
+          "vcs.level", "vcs.third_party", "auto_merge")
+AUTO_MERGE = ("off", "low", "medium")
 
 # How much of the project's version control history the factory may learn from. Off unless the
 # user opts in. Each level includes the ones before it:
@@ -301,6 +302,13 @@ def set_field(key: str, field: str, value) -> dict:
             data["tracker"] = t
         elif field.startswith("vcs."):
             data["vcs"] = _vcs({field.split(".", 1)[1]: value}, data.get("vcs"))
+        elif field == "auto_merge":
+            # Which risk tiers lead-eng may merge without asking (review gate). Setting it again also
+            # re-arms agent merges after a tripwire, so the time is recorded.
+            if value not in AUTO_MERGE:
+                raise AFError(f"auto_merge must be one of {', '.join(AUTO_MERGE)}")
+            data["auto_merge"] = value
+            data["auto_merge_set_at"] = now_iso()
         else:
             data[field] = value
         write_json(project_file(key), data)

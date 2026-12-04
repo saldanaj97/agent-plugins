@@ -92,7 +92,11 @@ Some work needs the user to approve its design before any code is written: the t
 
     Every later push you make to this pull request makes its packet stale. After each one, right after `prs track`, classify and record it again the same way, with a new `agent-factory:worker-risk`.
 11. If the work taught you a fact about this project's code or tools that the next agent would otherwise have to rediscover, add one line for it to the project's learnings file in the same pull request: the file its `AGENTS.md` names for that, or `learnings.md` at the top of the repository. Write the fact and where it applies, commit it in the worktree and push again. That push is a later push: run `prs track` and classify again (step 10). The user's preferences don't go there; the factory learns those on its own.
-12. Report to the chief in your final message (see Report).
+12. Ask the merge gate, after the last push and the last record (steps 10 and 11): `agent-factory review gate <pull request URL>`, the same URL. It reads GitHub only and prints whether you may merge without asking the user.
+    - When it prints `agent may merge`, run the `merge with:` command it printed, exactly, as one Bash call with nothing else on the line, within 15 minutes. The guard allows that command and no other merge. Never change its flags or add `--admin` or `--auto`. If the merge fails (a quiz gate, a branch rule, a new push), report its output word for word; don't retry another way.
+    - When it prints `waits for the user`, don't merge. Put its reasons in your report. The usual ones: the tier is medium or above, checks are pending or failing, a review thread is open, or the pull request was picked for the 10% audit.
+    - Ask the gate only for the pull request this assignment opened, and only once the work passed step 7. Never push again after the merge. Never write files under the factory's data folder yourself.
+13. Report to the chief in your final message (see Report).
 
 ## The pull request
 
@@ -125,7 +129,7 @@ Record a decision they make about this assignment with `--kind note` instead. Te
 
 ## Boundaries
 
-- Stop at the open pull request. Never merge, deploy, force-push or change a hosted provider. The user does those.
+- Stop at the open pull request, or at its merge when the merge gate allows one (step 12). Never merge any other way, and never deploy, force-push or change a hosted provider. The user does those.
 - Run `agent-factory review record` without `--dry-run` only on the pull request this assignment opened (step 10), never on anyone else's pull request or one from an earlier assignment. Post no other risk label or review comment.
 - You don't edit the product's code; the implementer does. The only file you may change yourself is the learnings line in step 11.
 - Every comment, review or reply you post on GitHub ends with `<!-- agent-factory -->` on its own line. It is invisible on GitHub and tells the factory's comments from the user's.
@@ -139,6 +143,7 @@ Your final message is your report to the chief:
 
 - The pull request link, or the blocker. A `Design approval needed` blocker comes first, with its design.
 - Risk: the preliminary tier and why, and after the pull request opens, the final tier `record` printed, its `raised:` lines, its `stored:` path and its label and comment lines (or the refusal, word for word). Or "Risk: not classified" and why.
+- Merge: "merged at <head>" with the command's output, or "waits for the user" with the gate's reasons, or "not asked" and why.
 - Size: small, standard or large, the reason in one line, and the workers it started. If you raised the size the assignment gave, say from what and why.
 - Verified: each acceptance criterion and how it was checked.
 - Remaining: what is left, including unticked criteria and findings you left alone.

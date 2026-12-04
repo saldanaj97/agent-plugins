@@ -227,7 +227,9 @@ def _apply_pr(doc, pr, labels, stamp):
         mh = ((pr.get("head") or {}).get("sha") or "").lower()
         doc["merge"] = {"merged_at": pr.get("merged_at"), "merge_commit_sha": pr.get("merge_commit_sha"),
                         "head_sha": mh, "base": (pr.get("base") or {}).get("ref"),
-                        "tier_at_merge": head_tier(doc, mh), "recorded_at": stamp}
+                        "tier_at_merge": head_tier(doc, mh), "recorded_at": stamp,
+                        # An agent merged it when the review gate ticketed that very head (phase 4).
+                        "by_agent": bool(mh) and ((doc.get("agent_merge") or {}).get("head_sha") or "") == mh}
         out["merge"] = doc["merge"]
     elif pr.get("state") == "closed":
         if not doc.get("closed"):
@@ -470,7 +472,9 @@ def calibrate(now=None, days=7) -> dict:
         fix = sum(1 for d in ds for e in d.get("escapes") or [] if e.get("type") == "fix")
         return {"prs": sum(1 for d in ds if d.get("escapes")), "reverts": rev, "fixes": fix}
     scanned = [d for d in low_merges if (d.get("escape_scan") or {}).get("tracked") and d["escape_scan"].get("done")]
+    agent = [d for d in merged if d["merge"].get("by_agent")]
     low = {"merges": len(low_merges), "scanned": len(scanned), **esc(low_merges),
+           "agent_merges": len(agent), "agent_escapes": esc(agent)["prs"],
            "untracked": sum(1 for d in low_merges if d in untracked)}
     # Zero tolerance: an escape fails the criterion at any n. Otherwise only finished scans count.
     if low["prs"]:
@@ -594,6 +598,9 @@ def format_calibrate(c) -> str:
     lines.append(f"low-tier merges: {low['merges']} ({low['scanned']} with a finished scan), with escaped defects {low['prs']} (reverts {low['reverts']}, "
                  f"quick fixes {low['fixes']}); target none over {MIN_SAMPLE}+: {verdict(low, 'n/a')}"
                  + (f"; {low['untracked']} not tracked" if low["untracked"] else ""))
+    if low.get("agent_merges"):
+        lines.append(f"  merged by an agent through the review gate: {low['agent_merges']}, with escaped defects "
+                     f"{low['agent_escapes']}")
     et = c["escape_tracking"]
     lines.append(f"escape tracking: {et['merged']} merged, {et['scanning']} still in the "
                  f"{FIX_WINDOW_DAYS}-day window, {et['untracked']} not tracked (vcs.level off, no clone, or not "
@@ -691,6 +698,10 @@ def relax(scope, rule, why=None, now=None) -> dict:
     if problems:
         raise AFError("not enough evidence to relax " + scope + ": " + "; ".join(problems))
     evidence = [f"{d['repo']}#{d['number']}" for d in ds][:50]
+    if scope in RELAX_TIERS:
+        # Phase 4: the review gate reads an active medium relaxation as merge authority, so say so here.
+        rule += (f" Accepting this lets lead-eng merge {scope}-tier pull requests without asking, through the "
+                 "review gate (agent-factory review gate).")
     lid = lessons.add_lesson(f"{tag} {rule}", why=why or f"calibration evidence over {len(ds)} classified PRs",
                              scope="user", roles=("chief", "lead-eng", "worker-risk"), source="inferred",
                              loosens="skip-review", evidence=evidence)
