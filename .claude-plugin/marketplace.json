@@ -1,7 +1,9 @@
 {
   "name": "agent-plugins",
-  "owner": {"name": "saldanaj97"},
-  "description": "Claude Code plugins for working with coding agents: a software factory that learns your preferences, and a PR quiz gate so you understand the code your agents write.",
+  "owner": {
+    "name": "saldanaj97"
+  },
+  "description": "Claude Code plugins: a software factory that learns your preferences, a PR quiz gate so you understand the code your agents write, and a TypeScript 7 native language server.",
   "plugins": [
     {
       "name": "agent-factory",
@@ -14,6 +16,12 @@
       "source": "./plugins/repo-knowledge-builder",
       "description": "Quiz the user on a PR's diff before it merges; user-only bypass, skip rules, records and stats.",
       "category": "productivity"
+    },
+    {
+      "name": "typescript-native-lsp",
+      "source": "./plugins/typescript-native-lsp",
+      "description": "TypeScript/JavaScript code intelligence from the language server that matches each project's TypeScript: TypeScript 7's native tsc --lsp, or typescript-language-server for older versions.",
+      "category": "development"
     }
   ]
 }

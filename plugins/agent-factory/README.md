@@ -7,7 +7,7 @@ It runs wherever Claude Code loads plugins: the terminal, the desktop app and VS
 ## Install
 
 ```sh
-claude plugin marketplace add saldanaj97/agent-plugins
+claude plugin marketplace add saldanaj97/plugins
 claude plugin install agent-factory@agent-plugins
 ```
 

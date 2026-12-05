@@ -1,0 +1,49 @@
+#!/bin/sh
+# Starts the TypeScript language server that matches the project's own TypeScript.
+#   TypeScript 7+ in node_modules   -> the project's tsc --lsp --stdio
+#   TypeScript 6 or older           -> typescript-language-server (uses the project's tsserver)
+#   no project TypeScript           -> the global tsc --lsp --stdio
+# stdout carries the LSP protocol, so every message here goes to stderr.
+
+log() { echo "ts-lsp: $*" >&2; }
+
+dir=${CLAUDE_PROJECT_DIR:-$PWD}
+
+# Find the nearest node_modules/typescript at or above the project folder.
+pkg=
+d=$dir
+while :; do
+  if [ -f "$d/node_modules/typescript/package.json" ]; then
+    pkg="$d/node_modules/typescript"
+    break
+  fi
+  [ "$d" = / ] && break
+  d=$(dirname "$d")
+done
+
+if [ -n "$pkg" ]; then
+  version=$(sed -n 's/^[[:space:]]*"version":[[:space:]]*"\([^"]*\)".*/\1/p' "$pkg/package.json" | head -n 1)
+  major=${version%%.*}
+  case $major in
+    ''|*[!0-9]*) major= ;;
+  esac
+  if [ -n "$major" ] && [ "$major" -ge 7 ] && [ -x "$pkg/bin/tsc" ]; then
+    log "project TypeScript $version: $pkg/bin/tsc --lsp"
+    exec "$pkg/bin/tsc" --lsp --stdio
+  fi
+  if [ -n "$major" ] && [ "$major" -lt 7 ]; then
+    if command -v typescript-language-server >/dev/null 2>&1; then
+      log "project TypeScript $version: typescript-language-server"
+      exec typescript-language-server --stdio
+    fi
+    log "project TypeScript $version needs typescript-language-server, which is not on PATH; using global tsc"
+  fi
+fi
+
+if command -v tsc >/dev/null 2>&1; then
+  log "no TypeScript 7 project install found: global $(command -v tsc) --lsp"
+  exec tsc --lsp --stdio
+fi
+
+log "no TypeScript language server found: install TypeScript 7 (brew install typescript)"
+exit 1
