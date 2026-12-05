@@ -279,9 +279,9 @@ class GateRefreshTest(GateCase):
         r = self.gate()
         self.assertTrue(r["allowed"], r["reasons"])
 
-    def test_the_fetch_is_non_interactive(self):
+    def fetch_env(self, **env):
+        """The environment _fetch_clone hands to git fetch, with the user's ssh settings cleared first."""
         seen = {}
-
         real = subprocess.run
 
         def fake_run(cmd, **kw):
@@ -289,20 +289,31 @@ class GateRefreshTest(GateCase):
                 return real(cmd, **kw)
             seen.update(cmd=cmd, env=kw["env"])
             return subprocess.CompletedProcess(cmd, 0, "", "")
-        with mock.patch.object(rg.subprocess, "run", fake_run):
-            self.assertIsNone(rg._fetch_clone(self.root))
+        with mock.patch.dict(os.environ, {"GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1", **env}):
+            for k in ("GIT_SSH_COMMAND", "GIT_SSH"):
+                if k not in env:
+                    os.environ.pop(k, None)
+            with mock.patch.object(rg.subprocess, "run", fake_run):
+                self.assertIsNone(rg._fetch_clone(self.root))
         self.assertEqual(seen["cmd"][-2:], ["fetch", "--quiet"])
         self.assertEqual(seen["env"]["GIT_TERMINAL_PROMPT"], "0")
+        return seen["env"]
 
-    def test_a_fetch_that_fails_returns_its_error(self):
-        real = subprocess.run
+    def test_the_fetch_is_non_interactive_and_ssh_is_batch_mode_by_default(self):
+        self.assertEqual(self.fetch_env()["GIT_SSH_COMMAND"], "ssh -o BatchMode=yes")
 
-        def fake_run(cmd, **kw):
-            if "fetch" not in cmd:
-                return real(cmd, **kw)
-            return subprocess.CompletedProcess(cmd, 128, "", "fatal: could not read Username")
-        with mock.patch.object(rg.subprocess, "run", fake_run):
-            self.assertIn("could not read Username", rg._fetch_clone(self.root))
+    def test_the_fetch_leaves_a_users_ssh_settings_alone(self):
+        self.assertEqual(self.fetch_env(GIT_SSH_COMMAND="my-ssh")["GIT_SSH_COMMAND"], "my-ssh")
+        self.assertNotIn("GIT_SSH_COMMAND", self.fetch_env(GIT_SSH="/bin/my-ssh"))
+        subprocess.run(["git", "-C", str(self.root), "config", "core.sshCommand", "my-ssh -i key"], check=True)
+        self.assertNotIn("GIT_SSH_COMMAND", self.fetch_env())
+
+    def test_a_real_fetch_from_a_missing_origin_returns_an_error(self):
+        subprocess.run(["git", "-C", str(self.root), "remote", "set-url", "origin",
+                        str(self.tmp / "no-such-origin")], check=True)
+        err = rg._fetch_clone(self.root)
+        self.assertIsNotNone(err)
+        self.assertIn("git fetch failed", err)
 
     def test_a_gate_already_waiting_skips_the_refresh(self):
         write_json(prs.store_path(), {"tracked": {}})

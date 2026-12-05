@@ -146,14 +146,14 @@ def _merge_method(repo_info):
 def _fetch_clone(root):
     """git fetch in the project's clone. None on success, else why it failed."""
     from . import vcs_local as vl
-    try:
-        if not vl._ok(root, "remote", "get-url", "origin"):
-            return "no origin remote to fetch"
-    except vl._GitError as e:
-        return str(e)[:200]
-    # Non-interactive: a credential prompt must fail the fetch, not hang the gate.
+    if not vl._ok(root, "remote", "get-url", "origin"):
+        return "no origin remote to fetch"
+    # Non-interactive: a credential prompt must fail the fetch, not hang the gate. ssh gets BatchMode only
+    # when the user has configured no ssh command of their own (env or core.sshCommand).
     env = dict(os.environ, GIT_TERMINAL_PROMPT="0")
-    env.setdefault("GIT_SSH_COMMAND", "ssh -o BatchMode=yes")
+    if not (env.get("GIT_SSH_COMMAND") or env.get("GIT_SSH") or vl._run(root, "config", "--get", "core.sshCommand",
+                                                                       check=False)):
+        env["GIT_SSH_COMMAND"] = "ssh -o BatchMode=yes"
     try:
         r = subprocess.run(["git", "-C", str(root), "fetch", "--quiet"], capture_output=True, text=True,
                            errors="replace", stdin=subprocess.DEVNULL, timeout=180, env=env)
