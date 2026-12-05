@@ -4,7 +4,7 @@
 user? It reads GitHub (read-only) and the reviews store, and when every check passes it writes a merge
 ticket for the PR's current head. The guard lets lead-eng run `gh pr merge` only with a fresh ticket
 that matches the PR and the head named by `--match-head-commit`, so the merge itself stays a visible
-command and a repository's own hooks (such as the PR quiz) still run on it.
+command and a repository's own hooks still run on it.
 
 The ticket folder is protected by the guard: no factory role may write there except through this CLI.
 

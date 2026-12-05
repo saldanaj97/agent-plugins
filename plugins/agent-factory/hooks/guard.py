@@ -20,7 +20,8 @@ Every factory role:
   file; the backstop is that review floors read the policy from the PR's base side and a change to
   a policy file is itself in the high-floor review-policy category,
 - must end any GitHub comment, review or reply it posts with the marker line.
-Only lead-eng may git push or open a pull request.
+Only lead-eng opens pull requests. lead-eng and worker-implementer may git push; the implementer only
+`git push -u origin <its work branch>`, never a shared branch such as main.
 
 Merging (phase 4 of risk review, docs/risk-review.md): lead-eng alone may merge, and only with one plain
 `gh pr merge <full PR URL> --match-head-commit <sha> [--merge|--squash|--rebase] [--delete-branch]`
@@ -40,6 +41,24 @@ from _common import factory_role, read_input
 
 MARKER = "<!-- agent-factory -->"
 PUSH_ROLES = {"lead-eng"}
+# Workers that commit may push their own branch (the user's rule, 2026-12-05), never open or merge a PR.
+WORKER_PUSH_ROLES = {"worker-implementer"}
+PROTECTED_BRANCHES = {"main", "master", "develop", "trunk", "production", "prod", "release", "staging", "head"}
+
+
+def worker_push_problem(rest):
+    """None when a worker's push names one remote and one work branch; else why it is blocked."""
+    words = [w for w in tokens(rest) if w not in ("-u", "--set-upstream")]
+    if any(w.startswith("-") for w in words):
+        return "push with plain `git push -u origin <your branch>`, no other flags"
+    if len(words) != 2:
+        return "name the remote and your branch: git push -u origin <your branch>"
+    ref = words[1]
+    if re.search(r"[$`*?\[\]{}~:]", ref):
+        return "name your branch plainly, with no refspec, variables or patterns"
+    if ref.split("/")[-1].lower() in PROTECTED_BRANCHES or ref.lower() in PROTECTED_BRANCHES:
+        return f"workers never push to {ref}; push your own work branch"
+    return None
 
 SEP = re.compile(r"&&|\|\||[;|&\n()`]|\$\(")
 WRITE_FLAGS = re.compile(
@@ -581,8 +600,12 @@ def check_bash(role, command, cwd, lessons):
     if any(is_force_push(rest) for rest in pushes):
         block("force-pushing and deleting remote branches are not allowed for factory roles.")
     if role not in PUSH_ROLES:
-        if pushes:
-            block("only lead-eng pushes; report your commits in your receipt instead.")
+        if pushes and role not in WORKER_PUSH_ROLES:
+            block("only lead-eng and the implementer push; report your commits in your receipt instead.")
+        for rest in pushes:
+            problem = worker_push_problem(rest)
+            if problem:
+                block(problem)
         if is_pr_create(runnable):
             block("only lead-eng opens pull requests; report back instead.")
     if posts_without_marker(command, cwd):
