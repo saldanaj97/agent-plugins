@@ -114,12 +114,15 @@ class PushTest(GuardTestCase):
                 with self.subTest(role=role, cmd=cmd):
                     self.assertBlocked(self.bash(role, cmd))
 
-    def test_plain_push_lead_eng_only(self):
+    def test_plain_push_lead_eng_and_implementer(self):
+        # The implementer may push its own named work branch only (WorkerPushTest); other roles never push.
         for cmd in ("git push", "git push origin feature", "git push -u origin feature", "git -C /tmp/x push"):
             with self.subTest(cmd=cmd):
                 self.assertAllowed(self.bash("lead-eng", cmd))
                 for role in ROLES:
-                    if role != "lead-eng":
+                    if role == "worker-implementer" and cmd.endswith("origin feature"):
+                        self.assertAllowed(self.bash(role, cmd), role)
+                    elif role != "lead-eng":
                         self.assertBlocked(self.bash(role, cmd), role)
 
     def test_pr_create_lead_eng_only(self):
@@ -449,3 +452,26 @@ class QuotedTextBypassTest(GuardTestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class WorkerPushTest(GuardTestCase):
+    def test_implementer_pushes_its_own_branch(self):
+        for cmd in ("git push -u origin feat/x", "git push origin feat/x", "git push --set-upstream origin fix-1"):
+            with self.subTest(cmd=cmd):
+                self.assertAllowed(self.bash("worker-implementer", cmd))
+
+    def test_implementer_never_pushes_shared_branches_or_other_forms(self):
+        for cmd in ("git push origin main", "git push -u origin develop", "git push origin HEAD:main",
+                    "git push", "git push origin", "git push --all origin", "git push origin feat/x --tags",
+                    "git push -f origin feat/x", "git push origin $B", "git push origin a b"):
+            with self.subTest(cmd=cmd):
+                self.assertBlocked(self.bash("worker-implementer", cmd))
+
+    def test_implementer_never_opens_or_merges(self):
+        self.assertBlocked(self.bash("worker-implementer", "gh pr create --fill"))
+        self.assertBlocked(self.bash("worker-implementer", "gh pr merge 1 --merge"))
+
+    def test_other_workers_still_never_push(self):
+        for role in ("worker-tester", "worker-reviewer", "worker-verifier", "brain", "lead-ops"):
+            with self.subTest(role=role):
+                self.assertBlocked(self.bash(role, "git push -u origin feat/x"))
