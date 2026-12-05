@@ -670,3 +670,42 @@ class BreakdownTest(FactoryTestCase):
         self.assertIn("category none: 1 PRs", text)
         self.assertIn("category secrets: 1 PRs", text)
         json.dumps(c)
+
+
+class RetryAndCacheTest(FactoryTestCase):
+    def test_failed_label_write_then_retry_logs_review_classified_once_in_total(self):
+        class Failing(FakeGH):
+            def __call__(self, args, paginate=False):
+                if "-X" in args and self._path(args).startswith("repos/o/r/issues/12/labels"):
+                    raise AFError("gh api failed: HTTP 502")
+                return super().__call__(args, paginate)
+        with self.assertRaises(AFError):
+            review.record(packet(), URL, gh=Failing(DOCS_DIFF))
+        self.assertEqual(kinds().count("review_classified"), 1)  # the head was stored, so it was logged
+        review.record(packet(), URL, gh=FakeGH(DOCS_DIFF))
+        self.assertEqual(kinds().count("review_classified"), 1)
+
+    def test_fetch_pr_caches_created_at_without_an_extra_call(self):
+        from agent_factory import review_backtest as rb
+        calls = []
+
+        def gh(args, paginate=False):
+            calls.append(list(args))
+            if any("contents/" in a for a in args):
+                raise AFError("gh api failed: HTTP 404: Not Found")
+            return "diff --git a/x b/x\n"
+        entry = rb.fetch_pr(gh, "o/r", {"number": 5, "created_at": "2026-11-01T00:00:00Z",
+                                         "closed_at": "2026-11-02T00:00:00Z", "merged_at": "2026-11-02T00:00:00Z",
+                                         "base": {"ref": "main", "sha": "b" * 40}, "head": {"sha": "c" * 40}})
+        self.assertEqual(entry["created_at"], "2026-11-01T00:00:00Z")
+        self.assertEqual(len(calls), 2)  # the diff and the repo policy, as before
+
+    def test_empty_breakdown_says_none(self):
+        text = rc.format_calibrate(rc.calibrate(now=NOW))
+        self.assertIn("overrides up/down; low merges; PRs with escaped defects, of which low merges):\n  none", text)
+
+    def test_merges_with_no_start_or_end_time_are_counted_and_printed(self):
+        merged_doc(1, "low", None, None)
+        c = rc.calibrate(now=NOW)
+        self.assertEqual(c["latency"]["skipped"], 1)
+        self.assertIn("1 merges have no creation or classification time and are left out", rc.format_calibrate(c))

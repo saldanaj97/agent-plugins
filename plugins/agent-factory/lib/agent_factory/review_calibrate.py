@@ -603,10 +603,12 @@ def _breakdown(classified) -> dict:
     def blank():
         return {"prs": 0, "overrides": {"up": 0, "down": 0}, "low_merges": 0,
                 "escapes": {"prs": 0, "reverts": 0, "fixes": 0}, "low_escapes": 0}
-    by_project, by_category = {}, {}
+    by_project, by_category, projects = {}, {}, {}
     for d in classified:
         cats = [c.get("id") for c in ((latest_entry(d) or {}).get("risk") or {}).get("categories") or []] or ["none"]
-        proj = project_for(d["repo"]) or d["repo"]
+        if d["repo"] not in projects:
+            projects[d["repo"]] = project_for(d["repo"]) or d["repo"]
+        proj = projects[d["repo"]]
         revs = sum(1 for e in d.get("escapes") or [] if e.get("type") == "revert")
         fixes = sum(1 for e in d.get("escapes") or [] if e.get("type") == "fix")
         low_merge = bool(d.get("merge")) and d["merge"].get("tier_at_merge") == "low"
@@ -692,6 +694,8 @@ def format_calibrate(c) -> str:
         lines.append(f"  merged by an agent through the review gate: {low['agent_merges']}, with escaped defects "
                      f"{low['agent_escapes']}")
     lines.append("breakdown (overrides up/down; low merges; PRs with escaped defects, of which low merges):")
+    if not c["breakdown"]["by_project"]:
+        lines.append("  none")
     for title, grp in (("project", c["breakdown"]["by_project"]), ("category", c["breakdown"]["by_category"])):
         for k, v in grp.items():
             lines.append(f"  {title} {k}: {v['prs']} PRs, overrides up {v['overrides']['up']}/down "
@@ -717,6 +721,8 @@ def format_calibrate(c) -> str:
     bl = lt["baseline"]
     lines.append(f"  baseline: median {bl['median_hours']:.1f}h over {bl['prs']} merged PRs (backtest cache, all "
                  f"tiers)" if bl.get("median_hours") is not None else f"  baseline not available: {bl['note']}")
+    if lt["skipped"]:
+        lines.append(f"  {lt['skipped']} merges have no creation or classification time and are left out")
     et = c["escape_tracking"]
     lines.append(f"escape tracking: {et['merged']} merged, {et['scanning']} still in the "
                  f"{FIX_WINDOW_DAYS}-day window, {et['untracked']} not tracked (vcs.level off, no clone, or not "

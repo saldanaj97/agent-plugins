@@ -416,10 +416,9 @@ def record(packet, url, dry_run=False, gh=None, global_path=None) -> dict:
     path, news = store(recorded, override=ov)
     result["stored"] = str(path)
     tier = recorded["risk"]["tier"]
-    result["actions"] += set_label(gh, repo, number, tier, current=labels)
-    rc._update_doc(repo, number, lambda d: d.pop("label_pending", None) is not None)
-    result["actions"].append(upsert_comment(gh, repo, number, body))
     risk = recorded["risk"]
+    # Logged as soon as the head is stored, before the label and comment writes: if one of those fails the
+    # retry finds the head already held and doesn't log it again, so each head is logged exactly once.
     logs = [] if not new_head else [("review_classified",
              f"Classified {repo}#{number} at {head[:12]}: risk {tier} (floor {risk['floor']}, judge said "
              f"{risk['claimed_tier']}, confidence {risk['confidence']}).",
@@ -428,6 +427,14 @@ def record(packet, url, dry_run=False, gh=None, global_path=None) -> dict:
               "categories": [c["id"] for c in risk["categories"]], "escalations": risk["escalations"],
               "experimental": risk.get("experimental"), "factory": bool(recorded["pr"].get("factory")),
               "audit_sampled": bool(sampled), "vcs_level": level})]
+    for kind, text, meta in logs:
+        w = rc.emit(kind, text, repo, meta)
+        if w:
+            result["warnings"].append(w)
+    logs = []
+    result["actions"] += set_label(gh, repo, number, tier, current=labels)
+    rc._update_doc(repo, number, lambda d: d.pop("label_pending", None) is not None)
+    result["actions"].append(upsert_comment(gh, repo, number, body))
     if news["override"]:
         result["override"] = ov
         result["warnings"].append(f"the label was risk:{ov['to']}, not the recorded {ov['from']}: recorded as an "

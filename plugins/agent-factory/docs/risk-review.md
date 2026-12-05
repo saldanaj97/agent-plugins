@@ -247,7 +247,7 @@ Acceptance criteria:
 - Backtest: zero PRs touching a global floor category classified below high (floor recall 100% on the labeled sample).
 - Pilot (30 or more classified PRs): user tier overrides at most 10%; every override recorded.
 - Low tier: no severe escaped defect (revert, post-merge fix, corrective PR) across 30 or more low merges; 10% random audit finds no high finding.
-- Review effort: median review minutes for low-tier PRs under 3 (not captured yet), and lower queue latency than baseline for low and medium. Latency is the median hours from the PR's creation (or its first classification when creation isn't stored) to the merge, by tier at merge, and is judged only at 30 or more merges in a tier; the baseline is the offline backtest cache's median time to merge, over all tiers.
+- Review effort: median review minutes for low-tier PRs under 3 (not captured yet), and lower queue latency than baseline for low and medium. Latency is the median hours from the PR's creation (or its first classification when creation isn't stored) to the merge, by tier at merge, and is judged only at 30 or more merges in a tier; the baseline is the offline backtest cache's median time to merge, over all tiers: the last 30 closed PRs per repo, mostly from before the factory, so compare as "no worse than before", not as proof.
 - Tighten a category after one severe or two repeated failures; relax only with evidence and user acceptance.
 
 ### Backtest (phase 1d, 2026-12-03)
