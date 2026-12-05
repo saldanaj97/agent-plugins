@@ -1,0 +1,26 @@
+{
+  "name": "typescript-native-lsp",
+  "description": "TypeScript/JavaScript code intelligence that uses each project's own TypeScript: the TypeScript 7 native server (tsc --lsp), or typescript-language-server for TypeScript 6 and older.",
+  "version": "0.2.0",
+  "author": {
+    "name": "saldanaj97"
+  },
+  "lspServers": {
+    "typescript": {
+      "command": "/bin/sh",
+      "args": [
+        "${CLAUDE_PLUGIN_ROOT}/scripts/ts-lsp"
+      ],
+      "extensionToLanguage": {
+        ".ts": "typescript",
+        ".tsx": "typescriptreact",
+        ".js": "javascript",
+        ".jsx": "javascriptreact",
+        ".mts": "typescript",
+        ".cts": "typescript",
+        ".mjs": "javascript",
+        ".cjs": "javascript"
+      }
+    }
+  }
+}

@@ -1,21 +1,23 @@
-# agent-plugins
+# plugins
 
-Claude Code plugins for working with coding agents.
+My Claude Code plugins. The marketplace is named `agent-plugins`, so plugin IDs end in `@agent-plugins`.
 
 | Plugin | What it does |
 |---|---|
 | [agent-factory](plugins/agent-factory) | A software factory: a chief, six leads and their workers take work to an open pull request or a finished draft, and learn your preferences as they go. |
 | [repo-knowledge-builder](plugins/repo-knowledge-builder) | A PR quiz gate: before an agent-written PR merges, you pass a short quiz on its diff, so you understand the code your agents write. |
+| [typescript-native-lsp](plugins/typescript-native-lsp) | TypeScript and JavaScript code intelligence from the language server that matches each project's TypeScript, including TypeScript 7's native `tsc --lsp`. |
 
 ## Install
 
 ```sh
-claude plugin marketplace add saldanaj97/agent-plugins
+claude plugin marketplace add saldanaj97/plugins
 claude plugin install agent-factory@agent-plugins
 claude plugin install repo-knowledge-builder@agent-plugins
+claude plugin install typescript-native-lsp@agent-plugins
 ```
 
-You can install either plugin on its own; neither depends on the other. Each plugin's README covers setup, settings and limits.
+Each plugin installs on its own; none depends on another. Each plugin's README covers setup, settings and limits.
 
 ### Agent-factory in Codex
 
@@ -29,6 +31,7 @@ The Codex manifest explicitly loads `hooks/codex.json`. When a shared hook regis
 claude plugin marketplace update agent-plugins
 claude plugin update agent-factory@agent-plugins
 claude plugin update repo-knowledge-builder@agent-plugins
+claude plugin update typescript-native-lsp@agent-plugins
 ```
 
 ## Develop
