@@ -263,6 +263,65 @@ class GateRefreshTest(GateCase):
         self.assertTrue(any("aren't tracked for o/r#7" in x and "no merge commit" in x
                             for x in r["reasons"]), r["reasons"])
 
+    def test_merge_commit_missing_from_the_clone_inside_the_window_waits(self):
+        projects.set_field(self.key, "vcs.level", "local")
+        stored(tier="low")
+        self.merged_in_window("2026-12-18T00:00:00Z")  # its merge commit isn't in the clone
+        r = self.gate()
+        self.assertFalse(r["allowed"])
+        self.assertEqual(sum("o/r#7" in x for x in r["reasons"]), 1, r["reasons"])
+        self.assertTrue(any("isn't on the clone's default branch" in x for x in r["reasons"]), r["reasons"])
+
+    def test_the_same_merge_past_its_window_does_not_block(self):
+        projects.set_field(self.key, "vcs.level", "local")
+        stored(tier="low")
+        self.merged_in_window("2026-12-01T00:00:00Z")
+        r = self.gate()
+        self.assertTrue(r["allowed"], r["reasons"])
+
+    def fetch_env(self, **env):
+        """The environment _fetch_clone hands to git fetch, with the user's ssh settings cleared first."""
+        seen = {}
+        real = subprocess.run
+
+        def fake_run(cmd, **kw):
+            if "fetch" not in cmd:
+                return real(cmd, **kw)
+            seen.update(cmd=cmd, env=kw["env"])
+            return subprocess.CompletedProcess(cmd, 0, "", "")
+        with mock.patch.dict(os.environ, {"GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1", **env}):
+            for k in ("GIT_SSH_COMMAND", "GIT_SSH"):
+                if k not in env:
+                    os.environ.pop(k, None)
+            with mock.patch.object(rg.subprocess, "run", fake_run):
+                self.assertIsNone(rg._fetch_clone(self.root))
+        self.assertEqual(seen["cmd"][-2:], ["fetch", "--quiet"])
+        self.assertEqual(seen["env"]["GIT_TERMINAL_PROMPT"], "0")
+        return seen["env"]
+
+    def test_the_fetch_is_non_interactive_and_ssh_is_batch_mode_by_default(self):
+        self.assertEqual(self.fetch_env()["GIT_SSH_COMMAND"], "ssh -o BatchMode=yes")
+
+    def test_the_fetch_leaves_a_users_ssh_settings_alone(self):
+        self.assertEqual(self.fetch_env(GIT_SSH_COMMAND="my-ssh")["GIT_SSH_COMMAND"], "my-ssh")
+        self.assertNotIn("GIT_SSH_COMMAND", self.fetch_env(GIT_SSH="/bin/my-ssh"))
+        subprocess.run(["git", "-C", str(self.root), "config", "core.sshCommand", "my-ssh -i key"], check=True)
+        self.assertNotIn("GIT_SSH_COMMAND", self.fetch_env())
+
+    def test_a_real_fetch_from_a_missing_origin_returns_an_error(self):
+        subprocess.run(["git", "-C", str(self.root), "remote", "set-url", "origin",
+                        str(self.tmp / "no-such-origin")], check=True)
+        err = rg._fetch_clone(self.root)
+        self.assertIsNotNone(err)
+        self.assertIn("git fetch failed", err)
+
+    def test_a_gate_already_waiting_skips_the_refresh(self):
+        write_json(prs.store_path(), {"tracked": {}})
+        calls = []
+        r = self.gate(fetch=lambda root: calls.append(root))
+        self.assertFalse(r["allowed"])
+        self.assertEqual(calls, [])
+
     def test_untracked_merge_past_its_window_does_not_block(self):
         projects.set_field(self.key, "vcs.level", "off")
         stored(tier="low")
@@ -345,6 +404,20 @@ class GateRevertTest(FactoryTestCase):
         self.assertFalse(rg.ticket_file("o/r", 12).exists())
         d = json.loads(review.store_file("o/r", 7).read_text())
         self.assertEqual([e["type"] for e in d["escapes"]], ["revert"])
+
+    def test_a_merge_commit_only_on_a_side_branch_waits(self):
+        self.git(self.clone, "checkout", "-q", "-b", "side")
+        (self.clone / "s.py").write_text("x\n")
+        self.git(self.clone, "add", "s.py")
+        self.git(self.clone, "commit", "-q", "-m", "side work", t=self.T0)
+        side = self.git(self.clone, "rev-parse", "HEAD")
+        self.git(self.clone, "checkout", "-q", "main")
+        stored(number=7, tier="low", head=OTHER, agent_merge={"head_sha": OTHER, "tier": "low"},
+               merge={"merged_at": "2026-12-18T00:00:00Z", "merge_commit_sha": side, "head_sha": OTHER,
+                      "tier_at_merge": "low", "by_agent": True})
+        r = self.gate(fetch=lambda root: None)
+        self.assertFalse(r["allowed"])
+        self.assertTrue(any("o/r#7 isn't on the clone's default branch" in x for x in r["reasons"]), r["reasons"])
 
     def test_a_revert_already_in_the_clone_blocks_with_an_injected_fetch(self):
         self.revert_on_origin()
