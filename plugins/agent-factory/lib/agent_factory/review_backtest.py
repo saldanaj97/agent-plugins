@@ -55,7 +55,7 @@ def fetch_pr(gh, repo, p) -> dict:
     base = p.get("base") or {}
     entry = {"repo": repo, "number": n, "url": p.get("html_url") or f"https://github.com/{repo}/pull/{n}",
              "title": p.get("title") or "", "author": (p.get("user") or {}).get("login"),
-             "merged": bool(p.get("merged_at")), "closed_at": p.get("closed_at"),
+             "merged": bool(p.get("merged_at")), "created_at": p.get("created_at"), "closed_at": p.get("closed_at"),
              "base_ref": base.get("ref"), "base_sha": base.get("sha"),
              "head_sha": (p.get("head") or {}).get("sha"), "fetched_at": now_iso()}
     try:
@@ -212,6 +212,32 @@ def backtest(gh=None, limit=30, refresh=False, offline=False, global_path=None) 
     if labels:
         out["comparison"] = compare(rows, labels, cats)
     return out
+
+
+def latency_baseline() -> dict:
+    """Median hours from creation to merge over the cached merged PRs (all tiers), for calibrate's latency
+    comparison. Pure reads. Entries cached before `created_at` was stored (refresh to add it) don't count;
+    with none usable the baseline is unavailable and says why."""
+    from .util import parse_iso
+    d = backtest_dir() / "prs"
+    hours, cached = [], 0
+    for f in sorted(d.glob("*.json")) if d.is_dir() else []:
+        e = read_json(f, None)
+        if not isinstance(e, dict) or e.get("error"):
+            continue
+        cached += 1
+        a, b = parse_iso(e.get("created_at")), parse_iso(e.get("closed_at"))
+        if e.get("merged") and a and b:
+            hours.append(max(0.0, (b - a).total_seconds() / 3600))
+    if not hours:
+        why = ("no offline backtest cache" if not cached else
+               f"the offline backtest cache holds {cached} PRs but none with a creation time and a merge "
+               f"(run review backtest --refresh to store it)")
+        return {"available": False, "prs": 0, "median_hours": None, "note": why}
+    hours.sort()
+    mid = len(hours) // 2
+    med = hours[mid] if len(hours) % 2 else (hours[mid - 1] + hours[mid]) / 2
+    return {"available": True, "prs": len(hours), "median_hours": med, "note": None}
 
 
 def _pct(x):

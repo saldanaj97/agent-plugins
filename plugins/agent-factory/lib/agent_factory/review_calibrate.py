@@ -10,7 +10,11 @@ log. Everything calibration counts is written to the store under the factory loc
   the registered project's local clone (vcs.level local or higher) within FIX_WINDOW_DAYS of the merge;
 - `audit`: the deterministic 10% pick of low-tier PRs, and the auditor's result (`review audit`).
 
-`calibrate` reads the store only: no GitHub, no writes. `relax` files a policy relaxation as a
+`calibrate` reads the store only: no GitHub, no writes (plus the offline backtest cache, for the latency
+baseline). It reports queue latency by tier (from the PR's creation, `merge.created_at` as `sync` read it from
+the pull request it already fetches, or from its first classification when creation isn't stored, to the merge;
+merges at an unclassified head are their own bucket) and breaks overrides, low merges and escaped defects down
+by project and by risk category. `relax` files a policy relaxation as a
 proposed lesson that loosens `skip-review`; accepting it records the user's approval and changes
 no floor (nothing reads lessons into the policy).
 
@@ -227,6 +231,8 @@ def _apply_pr(doc, pr, labels, stamp):
         mh = ((pr.get("head") or {}).get("sha") or "").lower()
         doc["merge"] = {"merged_at": pr.get("merged_at"), "merge_commit_sha": pr.get("merge_commit_sha"),
                         "head_sha": mh, "base": (pr.get("base") or {}).get("ref"),
+                        # From the pull request object this read already holds (no extra call): queue latency.
+                        "created_at": pr.get("created_at"),
                         "tier_at_merge": head_tier(doc, mh), "recorded_at": stamp,
                         # An agent merged it when the review gate ticketed that very head (phase 4).
                         "by_agent": bool(mh) and ((doc.get("agent_merge") or {}).get("head_sha") or "") == mh}
@@ -525,12 +531,96 @@ def calibrate(now=None, days=7) -> dict:
                                                   and rp.rank(p["overridden_to"]) < rp.rank("critical"))}
 
     tighten = _tighten(classified, low_merges, high)
+    latency = _latency(merged)
+    breakdown = _breakdown(classified)
     return {"generated_at": now.strftime("%Y-%m-%dT%H:%M:%SZ"), "classified": len(classified),
             "recent_days": days, "recent": recent, "tiers": tiers, "overrides": overrides,
             "low_tier": low, "escapes_by_tier": by_tier, "unclassified_merges": unclassified_merges,
             "escape_tracking": {"merged": len(merged), "untracked": len(untracked), "scanning": len(scanning)},
             "audit": audit, "experimental": exp, "confidence": confidence, "tighten": tighten,
-            "backtest": _backtest_line()}
+            "latency": latency, "breakdown": breakdown, "backtest": _backtest_line()}
+
+
+UNCLASSIFIED = "unclassified"  # latency bucket for a merge at a head with no recorded tier
+LATENCY_BUCKETS = tuple(reversed(rp.TIERS)) + (UNCLASSIFIED,)
+
+
+def _first_classified(doc):
+    """The earliest time the PR was classified: its first history entry, else the earliest stored head."""
+    times = [parse_iso(h.get("recorded_at")) for h in doc.get("history") or [] if isinstance(h, dict)]
+    times += [parse_iso((e or {}).get("recorded_at")) for e in (doc.get("heads") or {}).values()
+              if isinstance(e, dict)]
+    times = [t for t in times if t]
+    return min(times) if times else None
+
+
+def _median(xs):
+    xs = sorted(xs)
+    if not xs:
+        return None
+    mid = len(xs) // 2
+    return xs[mid] if len(xs) % 2 else (xs[mid - 1] + xs[mid]) / 2
+
+
+def _latency(merged) -> dict:
+    """Queue latency by tier: hours from the PR's creation (`merge.created_at`, stored by `sync`) or, when
+    that isn't stored, from its first classification, to the merge. A merge at an unclassified head is the
+    `unclassified` bucket. Each bucket needs MIN_SAMPLE PRs before its median is judged against the baseline
+    (the offline backtest cache's median time to merge over all tiers, when it holds creation times)."""
+    from . import review_backtest as rb
+    buckets = {b: [] for b in LATENCY_BUCKETS}
+    sources = {b: {"created": 0, "first_classification": 0} for b in LATENCY_BUCKETS}
+    skipped = 0
+    for d in merged:
+        m = d["merge"]
+        end = parse_iso(m.get("merged_at"))
+        start, src = parse_iso(m.get("created_at")), "created"
+        if not start:
+            start, src = _first_classified(d), "first_classification"
+        if not end or not start:
+            skipped += 1
+            continue
+        b = m.get("tier_at_merge") if m.get("tier_at_merge") in rp.TIERS else UNCLASSIFIED
+        buckets[b].append(max(0.0, (end - start).total_seconds() / 3600))
+        sources[b][src] += 1
+    base = rb.latency_baseline()
+    out = {"baseline": base, "skipped": skipped, "unit": "hours", "by_tier": {}}
+    for b in LATENCY_BUCKETS:
+        xs = buckets[b]
+        row = {"prs": len(xs), "median_hours": _median(xs), "sources": sources[b], "too_small": _judge(len(xs))}
+        if b in ("low", "medium") and not row["too_small"] and base.get("median_hours") is not None:
+            row["lower_than_baseline"] = row["median_hours"] < base["median_hours"]
+        out["by_tier"][b] = row
+    allx = [x for xs in buckets.values() for x in xs]
+    out["all"] = {"prs": len(allx), "median_hours": _median(allx), "too_small": _judge(len(allx))}
+    return out
+
+
+def _breakdown(classified) -> dict:
+    """Overrides, low merges and escaped defects per project and per risk category, from the latest
+    classification. Project is the registered project for the repo, else the repo; a PR with no category
+    counts under "none", and a PR with several counts under each."""
+    def blank():
+        return {"prs": 0, "overrides": {"up": 0, "down": 0}, "low_merges": 0,
+                "escapes": {"prs": 0, "reverts": 0, "fixes": 0}, "low_escapes": 0}
+    by_project, by_category = {}, {}
+    for d in classified:
+        cats = [c.get("id") for c in ((latest_entry(d) or {}).get("risk") or {}).get("categories") or []] or ["none"]
+        proj = project_for(d["repo"]) or d["repo"]
+        revs = sum(1 for e in d.get("escapes") or [] if e.get("type") == "revert")
+        fixes = sum(1 for e in d.get("escapes") or [] if e.get("type") == "fix")
+        low_merge = bool(d.get("merge")) and d["merge"].get("tier_at_merge") == "low"
+        for group, k in [(by_project, proj)] + [(by_category, c) for c in dict.fromkeys(cats)]:
+            g = group.setdefault(k, blank())
+            g["prs"] += 1
+            if d.get("overrides"):
+                g["overrides"][d["overrides"][-1].get("direction", "up")] += 1
+            g["low_merges"] += low_merge
+            g["escapes"]["prs"] += bool(d.get("escapes"))
+            g["escapes"]["reverts"] += revs
+            g["escapes"]["fixes"] += fixes
+            g["low_escapes"] += low_merge and bool(d.get("escapes"))
+    return {"by_project": dict(sorted(by_project.items())), "by_category": dict(sorted(by_category.items()))}
 
 
 def _tighten(classified, low_merges, audit_high):
@@ -601,6 +691,32 @@ def format_calibrate(c) -> str:
     if low.get("agent_merges"):
         lines.append(f"  merged by an agent through the review gate: {low['agent_merges']}, with escaped defects "
                      f"{low['agent_escapes']}")
+    lines.append("breakdown (overrides up/down; low merges; PRs with escaped defects, of which low merges):")
+    for title, grp in (("project", c["breakdown"]["by_project"]), ("category", c["breakdown"]["by_category"])):
+        for k, v in grp.items():
+            lines.append(f"  {title} {k}: {v['prs']} PRs, overrides up {v['overrides']['up']}/down "
+                         f"{v['overrides']['down']}, low merges {v['low_merges']}, escapes {v['escapes']['prs']} "
+                         f"({v['low_escapes']} low)")
+    lt = c["latency"]
+    lines.append("queue latency (hours from creation, else from first classification, to merge; median by "
+                 "tier at merge):")
+    for b, v in lt["by_tier"].items():
+        if not v["prs"]:
+            continue
+        s = v["sources"]
+        if v["too_small"]:
+            row = f"  {b}: {v['too_small']} (median so far {v['median_hours']:.1f}h)"
+        else:
+            row = f"  {b}: median {v['median_hours']:.1f}h over {v['prs']} PRs"
+        row += f" [{s['created']} from creation, {s['first_classification']} from first classification]"
+        if "lower_than_baseline" in v:
+            row += "; " + ("lower" if v["lower_than_baseline"] else "NOT lower") + " than baseline"
+        lines.append(row)
+    if not any(v["prs"] for v in lt["by_tier"].values()):
+        lines.append("  no merges recorded yet")
+    bl = lt["baseline"]
+    lines.append(f"  baseline: median {bl['median_hours']:.1f}h over {bl['prs']} merged PRs (backtest cache, all "
+                 f"tiers)" if bl.get("median_hours") is not None else f"  baseline not available: {bl['note']}")
     et = c["escape_tracking"]
     lines.append(f"escape tracking: {et['merged']} merged, {et['scanning']} still in the "
                  f"{FIX_WINDOW_DAYS}-day window, {et['untracked']} not tracked (vcs.level off, no clone, or not "

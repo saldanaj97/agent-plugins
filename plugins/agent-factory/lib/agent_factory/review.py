@@ -357,7 +357,10 @@ def _vcs_level(owner, name):
 
 
 def record(packet, url, dry_run=False, gh=None, global_path=None) -> dict:
-    """Validate, recompute the floor, apply the tier rules, then (unless dry_run) store, label and comment."""
+    """Validate, recompute the floor, apply the tier rules, then (unless dry_run) store, label and comment.
+
+    A dry run reports nothing about the audit sample (the judge runs it), and a real record logs
+    `review_classified` once per head: a re-record of a head the store already holds adds no event."""
     from . import prs
     gh = gh or _default_gh
     rpk.validate(packet)
@@ -390,7 +393,11 @@ def record(packet, url, dry_run=False, gh=None, global_path=None) -> dict:
     result = {"pr": recorded["pr"], "tier": recorded["risk"]["tier"], "floor": report["floor"],
               "claimed_tier": recorded["risk"]["claimed_tier"], "escalations": recorded["risk"]["escalations"],
               "vcs_level": level, "warnings": report["warnings"], "comment": body, "actions": [],
-              "dry_run": bool(dry_run), "audit_sampled": bool(sampled)}
+              "dry_run": bool(dry_run)}
+    if not dry_run:
+        # The dry run is what worker-risk runs before it hands the packet on: it must not show the audit
+        # pick, or the judge could see which PRs are sampled. The comment never carries it either.
+        result["audit_sampled"] = bool(sampled)
     if info.get("state") and info["state"] != "open":
         result["warnings"] = result["warnings"] + [f"the PR is {'merged' if info.get('merged') else info['state']}"]
     if dry_run:
@@ -400,6 +407,8 @@ def record(packet, url, dry_run=False, gh=None, global_path=None) -> dict:
     labels = read_labels(gh, repo, number)
     _state, prior_tier, prior_head = stored_state(repo, number, head)
     prior = read_json(store_file(repo, number), None) or {}
+    # review_classified is logged once per head: a re-record of a head the store already holds is not new.
+    new_head = head not in (prior.get("heads") if isinstance(prior.get("heads"), dict) else {})
     # A label left by a record whose label write failed is ours, not a person's.
     ov = rc.label_override(labels, prior_tier) if prior_head and not prior.get("label_pending") else None
     if ov:
@@ -411,7 +420,7 @@ def record(packet, url, dry_run=False, gh=None, global_path=None) -> dict:
     rc._update_doc(repo, number, lambda d: d.pop("label_pending", None) is not None)
     result["actions"].append(upsert_comment(gh, repo, number, body))
     risk = recorded["risk"]
-    logs = [("review_classified",
+    logs = [] if not new_head else [("review_classified",
              f"Classified {repo}#{number} at {head[:12]}: risk {tier} (floor {risk['floor']}, judge said "
              f"{risk['claimed_tier']}, confidence {risk['confidence']}).",
              {"repo": repo, "number": number, "url": clean_url, "head_sha": head, "tier": tier,
@@ -443,7 +452,7 @@ def format_record(r) -> str:
              f"(floor {r['floor']}, judge said {r['claimed_tier']}, vcs.level {r['vcs_level']})"]
     lines += ["raised: " + e for e in r["escalations"]]
     lines += ["warning: " + w for w in r["warnings"]]
-    if r.get("audit_sampled"):
+    if r.get("audit_sampled") and not r["dry_run"]:
         lines.append("audit: this low-tier PR is in the 1-in-10 random audit sample (review audit lists it)")
     if r["dry_run"]:
         lines += ["dry run: nothing stored or posted. The comment would be:", "", r["comment"]]

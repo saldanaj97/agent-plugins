@@ -824,7 +824,7 @@ def build_parser():
                                       "it per head sha, and set the PR's risk:<tier> label and review comment")
     x.add_argument("--packet", required=True, help="the packet JSON file, or - for stdin")
     x.add_argument("--pr", required=True, help="the GitHub pull request URL the packet classifies")
-    x.add_argument("--dry-run", action="store_true", help="print the result and the comment; store and post nothing")
+    x.add_argument("--dry-run", action="store_true", help="print the result and the comment; store and post nothing (and never show the audit pick)")
     x.add_argument("--json", action="store_true")
     x = rvs.add_parser("queue", help="open pull requests in registered repos by risk tier (critical first), then "
                                      "project, oldest first; marks each classified, stale or unclassified")
@@ -841,8 +841,9 @@ def build_parser():
     x.add_argument("--repo", help="only this owner/name")
     x.add_argument("--json", action="store_true")
     x = rvs.add_parser("calibrate", help="the weekly calibration report from the stored classifications: overrides, "
-                                         "escaped defects on low-tier merges, audits, experimental low candidates "
-                                         "(reads only; run review sync first)")
+                                         "escaped defects on low-tier merges, audits, experimental low candidates, "
+                                         "queue latency by tier, and the breakdown by project and risk "
+                                         "category (reads only; run review sync first)")
     x.add_argument("--days", type=int, default=7, help="the recent window for new classifications (default 7)")
     x.add_argument("--json", action="store_true")
     x = rvs.add_parser("audit", help="list the low-tier PRs sampled for the random audit, or with --pr record one's "
