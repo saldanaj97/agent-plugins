@@ -518,3 +518,194 @@ class RelaxTest(FactoryTestCase):
     def test_loosens_forces_proposed_even_with_a_status(self):
         with self.assertRaisesRegex(AFError, "starts as proposed"):
             lessons.add_lesson("x", loosens="skip-review", status="active")
+
+
+class RecordAuditAndLogTest(FactoryTestCase):
+    """Dry run hides the audit pick (worker-risk runs it); a re-record of a head logs once."""
+
+    def register_o_r(self):
+        root = self.make_repo("r", remote="https://github.com/o/r.git")
+        self.register(root, vcs_level="local")
+
+    def test_dry_run_shows_no_audit_pick_but_the_real_record_does(self):
+        self.register_o_r()
+        with mock.patch.object(rc, "audit_pick", return_value=True):
+            dry = review.record(packet(), URL, dry_run=True, gh=FakeGH(DOCS_DIFF))
+            self.assertEqual(dry["tier"], "low")
+            self.assertNotIn("audit_sampled", dry)
+            self.assertNotIn("audit", review.format_record(dry).lower())
+            self.assertNotIn("audit", json.dumps(dry).lower())
+            self.assertNotIn("audit", dry["comment"].lower())
+            self.assertFalse((self.data / "reviews").exists())
+            self.assertEqual(kinds(), [])
+            real = review.record(packet(), URL, gh=FakeGH(DOCS_DIFF))
+        self.assertTrue(real["audit_sampled"])
+        self.assertIn("audit:", review.format_record(real))
+        self.assertTrue(doc()["audit"]["sampled"])
+        self.assertTrue(doc()["heads"][SHA]["audit"]["sampled"])
+        self.assertEqual(kinds().count("review_audit"), 1)
+        meta = [e for e in all_events() if e["kind"] == "review_classified"][0]["meta"]
+        self.assertTrue(meta["audit_sampled"])
+
+    def test_same_head_logs_review_classified_once_and_a_new_head_logs_again(self):
+        review.record(packet(), URL, gh=FakeGH(DOCS_DIFF))
+        review.record(packet(), URL, gh=FakeGH(DOCS_DIFF))
+        self.assertEqual(kinds().count("review_classified"), 1)
+        # The store is unchanged by this: the same head is replaced and the history still grows.
+        self.assertEqual([h["head_sha"] for h in doc()["history"]], [SHA, SHA])
+        self.assertEqual(list(doc()["heads"]), [SHA])
+        p2 = packet()
+        p2["pr"]["head_sha"] = "c" * 40
+        review.record(p2, URL, gh=FakeGH(DOCS_DIFF, head="c" * 40))
+        self.assertEqual(kinds().count("review_classified"), 2)
+        self.assertEqual([h["head_sha"] for h in doc()["history"]], [SHA, SHA, "c" * 40])
+        review.record(packet(), URL, gh=FakeGH(DOCS_DIFF))  # back to the first head: already held
+        self.assertEqual(kinds().count("review_classified"), 2)
+
+
+def merged_doc(n, tier, created, merged, repo="o/r", **extra):
+    merge = {"merged_at": merged, "tier_at_merge": tier, **({"created_at": created} if created else {})}
+    return stored(repo=repo, number=n, tier=tier or "low", merge=merge, **extra)
+
+
+class LatencyTest(FactoryTestCase):
+    def write_cache(self, entries):
+        from agent_factory import review_backtest as rb
+        from agent_factory.util import write_json
+        for i, e in enumerate(entries, 1):
+            write_json(rb.cache_file("x/y", i), {"repo": "x/y", "number": i, **e})
+
+    def test_sync_stores_created_at_from_the_read_it_already_makes(self):
+        stored(number=12, tier="low")
+        body = pr(state="closed", merged_at="2026-12-11T00:00:00Z", merge_sha="f" * 40)
+        body["created_at"] = "2026-12-10T00:00:00Z"
+        gh = SyncGH({"repos/o/r/pulls/12": body})
+        rc.sync(gh=gh, now=NOW)
+        self.assertEqual(doc()["merge"]["created_at"], "2026-12-10T00:00:00Z")
+        self.assertEqual(gh.calls, [["repos/o/r/pulls/12"]])
+
+    def test_median_per_tier_from_creation_with_first_classification_fallback(self):
+        merged_doc(1, "low", "2026-12-10T00:00:00Z", "2026-12-10T02:00:00Z")  # 2h from creation
+        merged_doc(2, "low", "2026-12-10T00:00:00Z", "2026-12-10T10:00:00Z")  # 10h
+        merged_doc(3, "low", None, "2026-12-10T10:00:00Z")  # classified 2026-12-10T00:00:00Z: 10h, fallback
+        merged_doc(4, "high", "2026-12-08T00:00:00Z", "2026-12-10T00:00:00Z")  # 48h
+        merged_doc(5, None, "2026-12-09T00:00:00Z", "2026-12-10T00:00:00Z")  # unclassified head: 24h
+        c = rc.calibrate(now=NOW)
+        low = c["latency"]["by_tier"]["low"]
+        self.assertEqual((low["prs"], low["median_hours"]), (3, 10.0))
+        self.assertEqual(low["sources"], {"created": 2, "first_classification": 1})
+        self.assertEqual(c["latency"]["by_tier"]["high"]["median_hours"], 48.0)
+        self.assertEqual(c["latency"]["by_tier"]["unclassified"]["median_hours"], 24.0)
+        self.assertEqual(c["latency"]["by_tier"]["medium"]["prs"], 0)
+        text = rc.format_calibrate(c)
+        self.assertIn("low: 3 of 30, too small to judge (median so far 10.0h) [2 from creation, 1 from first "
+                      "classification]", text)
+        self.assertIn("unclassified: 1 of 30, too small to judge", text)
+        json.dumps(c)
+
+    def test_thirty_merges_in_a_tier_are_judged_against_the_baseline(self):
+        entries = [{"merged": True, "created_at": "2026-11-01T00:00:00Z", "closed_at": "2026-11-01T20:00:00Z"},
+                   {"merged": True, "created_at": "2026-11-01T00:00:00Z", "closed_at": "2026-11-02T04:00:00Z"},
+                   {"merged": False, "created_at": "2026-11-01T00:00:00Z", "closed_at": "2026-11-05T00:00:00Z"}]
+        self.write_cache(entries)  # merged ones took 20h and 28h: median 24h
+        for n in range(1, 31):
+            merged_doc(n, "low", "2026-12-10T00:00:00Z", "2026-12-10T05:00:00Z")
+        c = rc.calibrate(now=NOW)
+        self.assertEqual(c["latency"]["baseline"]["median_hours"], 24.0)
+        self.assertEqual(c["latency"]["baseline"]["prs"], 2)
+        low = c["latency"]["by_tier"]["low"]
+        self.assertIsNone(low["too_small"])
+        self.assertTrue(low["lower_than_baseline"])
+        text = rc.format_calibrate(c)
+        self.assertIn("low: median 5.0h over 30 PRs", text)
+        self.assertIn("lower than baseline", text)
+        self.assertIn("baseline: median 24.0h over 2 merged PRs", text)
+
+    def test_baseline_is_unavailable_without_creation_times_in_the_cache(self):
+        merged_doc(1, "low", "2026-12-10T00:00:00Z", "2026-12-10T05:00:00Z")
+        c = rc.calibrate(now=NOW)
+        self.assertFalse(c["latency"]["baseline"]["available"])
+        self.assertIn("baseline not available: no offline backtest cache", rc.format_calibrate(c))
+        self.write_cache([{"merged": True, "closed_at": "2026-11-01T20:00:00Z"}])  # an older cache entry
+        text = rc.format_calibrate(rc.calibrate(now=NOW))
+        self.assertIn("baseline not available: the offline backtest cache holds 1 PRs but none with a creation "
+                      "time", text)
+        self.assertNotIn("than baseline", text)
+
+    def test_no_merges_says_so(self):
+        text = rc.format_calibrate(rc.calibrate(now=NOW))
+        self.assertIn("no merges recorded yet", text)
+
+
+class BreakdownTest(FactoryTestCase):
+    def test_overrides_low_merges_and_escapes_by_project_and_category(self):
+        root = self.make_repo("r", remote="https://github.com/o/r.git")
+        key = self.register(root, vcs_level="local")
+        self.assertEqual(rc.project_for("o/r"), key)
+        up = [{"head_sha": SHA, "from": "low", "to": "high", "direction": "up"}]
+        down = [{"head_sha": SHA, "from": "high", "to": "low", "direction": "down"}]
+        stored(repo="o/r", number=1, tier="low", cats=["auth"], overrides=up)
+        stored(repo="o/r", number=2, tier="high", cats=["auth", "secrets"], overrides=down)
+        merged_doc(3, "low", None, "2026-12-10T00:00:00Z", repo="o/r",
+                   escapes=[{"type": "revert", "sha": "1" * 40}, {"type": "fix", "sha": "2" * 40}])
+        merged_doc(4, "low", None, "2026-12-10T00:00:00Z", repo="p/q", cats=["auth"])
+        c = rc.calibrate(now=NOW)
+        bp, bc = c["breakdown"]["by_project"], c["breakdown"]["by_category"]
+        self.assertEqual(sorted(bp), sorted([key, "p/q"]))  # an unregistered repo is shown as itself
+        self.assertEqual(bp[key]["prs"], 3)
+        self.assertEqual(bp[key]["overrides"], {"up": 1, "down": 1})
+        self.assertEqual(bp[key]["low_merges"], 1)
+        self.assertEqual(bp[key]["escapes"], {"prs": 1, "reverts": 1, "fixes": 1})
+        self.assertEqual(bp[key]["low_escapes"], 1)
+        self.assertEqual(bp["p/q"]["low_merges"], 1)
+        self.assertEqual(bc["auth"]["prs"], 3)
+        self.assertEqual(bc["auth"]["overrides"], {"up": 1, "down": 1})
+        self.assertEqual(bc["secrets"]["overrides"], {"up": 0, "down": 1})
+        self.assertEqual(bc["none"]["low_merges"], 1)  # PR 3 has no category
+        self.assertEqual(bc["none"]["escapes"]["prs"], 1)
+        # The existing override-by-category key keeps its shape.
+        self.assertEqual(c["overrides"]["by_category"]["auth"], {"up": 1, "down": 1})
+        text = rc.format_calibrate(c)
+        self.assertIn(f"project {key}: 3 PRs, overrides up 1/down 1, low merges 1, escapes 1 (1 low)", text)
+        self.assertIn("category none: 1 PRs", text)
+        self.assertIn("category secrets: 1 PRs", text)
+        json.dumps(c)
+
+
+class RetryAndCacheTest(FactoryTestCase):
+    def test_failed_label_write_then_retry_logs_review_classified_once_in_total(self):
+        class Failing(FakeGH):
+            def __call__(self, args, paginate=False):
+                if "-X" in args and self._path(args).startswith("repos/o/r/issues/12/labels"):
+                    raise AFError("gh api failed: HTTP 502")
+                return super().__call__(args, paginate)
+        with self.assertRaises(AFError):
+            review.record(packet(), URL, gh=Failing(DOCS_DIFF))
+        self.assertEqual(kinds().count("review_classified"), 1)  # the head was stored, so it was logged
+        review.record(packet(), URL, gh=FakeGH(DOCS_DIFF))
+        self.assertEqual(kinds().count("review_classified"), 1)
+
+    def test_fetch_pr_caches_created_at_without_an_extra_call(self):
+        from agent_factory import review_backtest as rb
+        calls = []
+
+        def gh(args, paginate=False):
+            calls.append(list(args))
+            if any("contents/" in a for a in args):
+                raise AFError("gh api failed: HTTP 404: Not Found")
+            return "diff --git a/x b/x\n"
+        entry = rb.fetch_pr(gh, "o/r", {"number": 5, "created_at": "2026-11-01T00:00:00Z",
+                                         "closed_at": "2026-11-02T00:00:00Z", "merged_at": "2026-11-02T00:00:00Z",
+                                         "base": {"ref": "main", "sha": "b" * 40}, "head": {"sha": "c" * 40}})
+        self.assertEqual(entry["created_at"], "2026-11-01T00:00:00Z")
+        self.assertEqual(len(calls), 2)  # the diff and the repo policy, as before
+
+    def test_empty_breakdown_says_none(self):
+        text = rc.format_calibrate(rc.calibrate(now=NOW))
+        self.assertIn("overrides up/down; low merges; PRs with escaped defects, of which low merges):\n  none", text)
+
+    def test_merges_with_no_start_or_end_time_are_counted_and_printed(self):
+        merged_doc(1, "low", None, None)
+        c = rc.calibrate(now=NOW)
+        self.assertEqual(c["latency"]["skipped"], 1)
+        self.assertIn("1 merges have no creation or classification time and are left out", rc.format_calibrate(c))
